@@ -1,6 +1,11 @@
 import fs from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
 import { getSupabaseConfig } from './config.js';
+import {
+  isExternalStorageConfigured,
+  removeFromExternalStorage,
+  uploadToExternalStorage,
+} from './objectStorage.js';
 
 let cachedReadClient = null;
 let cachedAdminClient = null;
@@ -60,6 +65,9 @@ export function getSupabaseAdminClient() {
 
 export function getPublicStorageUrl(storagePath, { downloadFileName } = {}) {
   if (!storagePath) return null;
+  if (/^https?:\/\//i.test(storagePath)) {
+    return storagePath;
+  }
   const cfg = getSupabaseConfig();
   if (!cfg.url) return null;
 
@@ -76,6 +84,10 @@ export function getPublicStorageUrl(storagePath, { downloadFileName } = {}) {
 }
 
 export async function uploadToSupabaseStorage(storagePath, filePathOrBuffer, contentType) {
+  if (isExternalStorageConfigured()) {
+    return uploadToExternalStorage(storagePath, filePathOrBuffer, contentType);
+  }
+
   const admin = getSupabaseAdminClient();
   const { bucket } = getSupabaseConfig();
   const body = Buffer.isBuffer(filePathOrBuffer)
@@ -96,8 +108,17 @@ export async function uploadToSupabaseStorage(storagePath, filePathOrBuffer, con
 
 export async function removeFromSupabaseStorage(paths) {
   const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
-  if (list.length === 0 || !canWriteSupabase()) return;
-  const admin = getSupabaseAdminClient();
-  const { bucket } = getSupabaseConfig();
-  await admin.storage.from(bucket).remove(list).catch(() => {});
+  if (list.length === 0) return;
+
+  const externalUrls = list.filter((p) => /^https?:\/\//i.test(p));
+  const supabasePaths = list.filter((p) => !/^https?:\/\//i.test(p));
+
+  if (externalUrls.length > 0) {
+    await removeFromExternalStorage(externalUrls).catch(() => {});
+  }
+  if (supabasePaths.length > 0 && canWriteSupabase()) {
+    const admin = getSupabaseAdminClient();
+    const { bucket } = getSupabaseConfig();
+    await admin.storage.from(bucket).remove(supabasePaths).catch(() => {});
+  }
 }

@@ -348,6 +348,8 @@ function switchTab(tab) {
   }
 }
 
+const AUTO_SYNC_ALL_LIMIT = 200;
+
 function renderOfflineBanner() {
   if (!els.offlineSyncBanner) return;
   if (state.tracks.length === 0) {
@@ -360,14 +362,12 @@ function renderOfflineBanner() {
   const cachedCount = state.tracks.filter((tr) => state.offlineIds.has(tr.id)).length;
   const isOnline = navigator.onLine !== false;
 
-  els.offlineSyncBtn.textContent = t('syncNowBtn');
-
   if (state.isSyncingOffline) {
     const done = state.syncProgressDone;
     const syncTotal = Math.max(1, state.syncProgressTotal);
     const pct = Math.round((done / syncTotal) * 100);
     els.offlineSyncBanner.classList.add('syncing');
-    els.offlineSyncText.textContent = `${t('offlineSyncing')}: ${cachedCount}/${total} (${pct}%)`;
+    els.offlineSyncText.textContent = `${t('offlineSyncing')}: ${done}/${syncTotal} (${pct}%) · ${cachedCount}/${total} ${t('tracksCount')}`;
     els.offlineSyncBar.classList.remove('hidden');
     els.offlineSyncFill.style.width = `${Math.max(4, pct)}%`;
     els.offlineSyncBtn.classList.add('hidden');
@@ -383,12 +383,36 @@ function renderOfflineBanner() {
     return;
   }
 
+  const isFilteredView =
+    (state.activeFilter !== 'all' && state.activeFilter !== 'offline') ||
+    Boolean(state.searchQuery.trim());
+  if (isFilteredView) {
+    const viewTracks = getFilteredTracks();
+    const viewMissing = viewTracks.filter((tr) => !state.offlineIds.has(tr.id));
+    if (viewMissing.length > 0) {
+      els.offlineSyncBanner.classList.add('syncing');
+      els.offlineSyncText.textContent = `Offline: ${viewTracks.length - viewMissing.length}/${viewTracks.length} ${t('tracksCount')} (${formatBytes(state.offlineBytes)})`;
+      els.offlineSyncBtn.textContent = `${t('syncPlaylistBtn')} (${viewMissing.length})`;
+      els.offlineSyncBtn.classList.remove('hidden');
+      return;
+    }
+    if (viewTracks.length > 0) {
+      els.offlineSyncText.textContent = `${t('offlinePlaylistReady')} (${viewTracks.length} ${t('tracksCount')} · ${formatBytes(state.offlineBytes)})`;
+      els.offlineSyncBtn.classList.add('hidden');
+      return;
+    }
+  }
+
   if (cachedCount >= total) {
     els.offlineSyncText.textContent = `${t('offlineAllReady')} (${total} ${t('tracksCount')} · ${formatBytes(state.offlineBytes)})`;
+    els.offlineSyncBtn.classList.add('hidden');
+  } else if (total > AUTO_SYNC_ALL_LIMIT) {
+    els.offlineSyncText.textContent = `Offline: ${cachedCount}/${total} ${t('tracksCount')} (${formatBytes(state.offlineBytes)}) · ${t('offlineSelectiveHint')}`;
     els.offlineSyncBtn.classList.add('hidden');
   } else {
     els.offlineSyncBanner.classList.add('syncing');
     els.offlineSyncText.textContent = `${t('offlineSyncing')}: ${cachedCount}/${total}`;
+    els.offlineSyncBtn.textContent = t('syncNowBtn');
     els.offlineSyncBtn.classList.remove('hidden');
   }
 }
@@ -425,8 +449,8 @@ async function refreshLibrary() {
   renderOfflineBanner();
   renderTracks();
 
-  if (fetchedOnline && navigator.onLine !== false) {
-    syncAllTracksOffline();
+  if (fetchedOnline && navigator.onLine !== false && state.tracks.length <= AUTO_SYNC_ALL_LIMIT) {
+    syncAllTracksOffline(state.tracks);
   }
 }
 
@@ -444,12 +468,13 @@ async function refreshOfflineSummary() {
   }
 }
 
-async function syncAllTracksOffline() {
+async function syncAllTracksOffline(targetTracks = state.tracks) {
   if (state.isSyncingOffline) {
     state.needsOfflineResync = true;
     return;
   }
-  const missing = state.tracks.filter((tr) => !state.offlineIds.has(tr.id));
+  const sourceList = Array.isArray(targetTracks) ? targetTracks : state.tracks;
+  const missing = sourceList.filter((tr) => !state.offlineIds.has(tr.id));
   if (missing.length === 0) {
     renderOfflineBanner();
     return;
@@ -498,8 +523,8 @@ async function syncAllTracksOffline() {
   renderTracks();
   updateNowPlayingUI();
 
-  if (state.needsOfflineResync && navigator.onLine !== false) {
-    syncAllTracksOffline();
+  if (state.needsOfflineResync && navigator.onLine !== false && state.tracks.length <= AUTO_SYNC_ALL_LIMIT) {
+    syncAllTracksOffline(state.tracks);
   }
 }
 
@@ -548,6 +573,7 @@ function renderFilters() {
       onClick: () => {
         state.activeFilter = item.id;
         renderFilters();
+        renderOfflineBanner();
         renderTracks();
       },
     });
@@ -1649,7 +1675,12 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   }
 
-  els.offlineSyncBtn.addEventListener('click', () => syncAllTracksOffline());
+  els.offlineSyncBtn.addEventListener('click', () => {
+    const isFilteredView =
+      (state.activeFilter !== 'all' && state.activeFilter !== 'offline') ||
+      Boolean(state.searchQuery.trim());
+    syncAllTracksOffline(isFilteredView ? getFilteredTracks() : state.tracks);
+  });
 
   window.addEventListener('online', () => {
     renderOfflineBanner();
@@ -1664,6 +1695,7 @@ function bindEvents() {
 
   els.librarySearch.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
+    renderOfflineBanner();
     renderTracks();
   });
 

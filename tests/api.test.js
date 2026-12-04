@@ -14,9 +14,22 @@ delete process.env.SUPABASE_SECRET_KEY;
 delete process.env.APP_PASSCODE;
 delete process.env.VERCEL;
 delete process.env.CONVERTER_API_URL;
+delete process.env.OBJECT_STORAGE_ENDPOINT;
+delete process.env.OBJECT_STORAGE_BUCKET;
+delete process.env.OBJECT_STORAGE_REGION;
+delete process.env.OBJECT_STORAGE_ACCESS_KEY_ID;
+delete process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
+delete process.env.OBJECT_STORAGE_PUBLIC_URL;
 
 const { TEMP_DIR, ensureStorageDirs, resolveBinary } = await import('../server/config.js');
 const { createApp } = await import('../server/index.js');
+const {
+  extractExternalObjectKey,
+  isExternalStorageConfigured,
+  removeFromExternalStorage,
+  uploadToExternalStorage,
+} = await import('../server/objectStorage.js');
+const { getPublicStorageUrl } = await import('../server/supabaseClient.js');
 const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/youtubeService.js');
 const { cleanTrackTitleForSearch, extractLyricsFromDescription } = await import('../server/lyricsService.js');
 const { interleaveByArtist, normalizeArtistKey, parseLyrics } = await import('../public/js/queueHelpers.js');
@@ -359,4 +372,77 @@ test('Vercel runtime proxies converter endpoints when CONVERTER_API_URL is confi
   assert.equal(cancelRes.status, 200);
   const cancelJson = await cancelRes.json();
   assert.equal(cancelJson.cancelled, true);
+});
+
+test('External S3-compatible (R2/B2) object storage signs PUT/DELETE and integrates with health & URLs', async (t) => {
+  ensureStorageDirs();
+
+  const stored = new Map();
+  let lastPutHeaders = null;
+  let lastDeletePath = null;
+
+  const mockS3 = express();
+  mockS3.put(/^\/music-bucket\/.+/, express.raw({ type: '*/*', limit: '5mb' }), (req, res) => {
+    lastPutHeaders = req.headers;
+    stored.set(req.path, req.body);
+    res.status(200).end();
+  });
+  mockS3.delete(/^\/music-bucket\/.+/, (req, res) => {
+    lastDeletePath = req.path;
+    stored.delete(req.path);
+    res.status(204).end();
+  });
+
+  const s3Server = await new Promise((resolve) => {
+    const s = mockS3.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const app = await createApp();
+  const appServer = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  t.after(() => {
+    delete process.env.OBJECT_STORAGE_ENDPOINT;
+    delete process.env.OBJECT_STORAGE_BUCKET;
+    delete process.env.OBJECT_STORAGE_REGION;
+    delete process.env.OBJECT_STORAGE_ACCESS_KEY_ID;
+    delete process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
+    delete process.env.OBJECT_STORAGE_PUBLIC_URL;
+    s3Server.close();
+    appServer.close();
+  });
+
+  const s3Url = `http://127.0.0.1:${s3Server.address().port}`;
+  const appUrl = `http://127.0.0.1:${appServer.address().port}`;
+
+  assert.equal(isExternalStorageConfigured(), false);
+
+  process.env.OBJECT_STORAGE_ENDPOINT = s3Url;
+  process.env.OBJECT_STORAGE_BUCKET = 'music-bucket';
+  process.env.OBJECT_STORAGE_REGION = 'auto';
+  process.env.OBJECT_STORAGE_ACCESS_KEY_ID = 'testkey';
+  process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY = 'testsecret';
+  process.env.OBJECT_STORAGE_PUBLIC_URL = 'https://cdn.example.com';
+
+  assert.equal(isExternalStorageConfigured(), true);
+
+  const uploadedUrl = await uploadToExternalStorage(
+    'audio/song 1.mp3',
+    Buffer.from('FAKE-MP3-DATA'),
+    'audio/mpeg'
+  );
+  assert.equal(uploadedUrl, 'https://cdn.example.com/audio/song%201.mp3');
+  assert.equal(lastPutHeaders.authorization.startsWith('AWS4-HMAC-SHA256 Credential=testkey/'), true);
+  assert.equal(lastPutHeaders['x-amz-content-sha256'], 'UNSIGNED-PAYLOAD');
+  assert.equal(stored.get('/music-bucket/audio/song%201.mp3').toString(), 'FAKE-MP3-DATA');
+
+  assert.equal(getPublicStorageUrl(uploadedUrl), uploadedUrl);
+  assert.equal(extractExternalObjectKey(uploadedUrl), 'audio/song 1.mp3');
+
+  const health = await (await fetch(`${appUrl}/api/health`)).json();
+  assert.equal(health.cloud.storageProvider, 'external-s3');
+
+  await removeFromExternalStorage([uploadedUrl]);
+  assert.equal(lastDeletePath, '/music-bucket/audio/song%201.mp3');
+  assert.equal(stored.has('/music-bucket/audio/song%201.mp3'), false);
 });

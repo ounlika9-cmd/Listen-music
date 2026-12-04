@@ -33,6 +33,7 @@ import {
   isSupabaseConfigured,
   uploadToSupabaseStorage,
 } from '../supabaseClient.js';
+import { isExternalStorageConfigured } from '../objectStorage.js';
 import {
   checkToolStatus,
   fetchVideoInfo,
@@ -236,6 +237,11 @@ export function createApiRouter() {
         enabled: isSupabaseConfigured(),
         writable: canWriteSupabase(),
         provider: isSupabaseConfigured() ? 'supabase' : 'local',
+        storageProvider: isExternalStorageConfigured()
+          ? 'external-s3'
+          : isSupabaseConfigured()
+          ? 'supabase'
+          : 'local',
       },
       tools,
       lanUrls,
@@ -387,11 +393,29 @@ export function createApiRouter() {
       }
 
       if (track.audioPath) {
-        const ext = path.extname(track.audioPath).toLowerCase() || '.mp3';
+        const ext = path.extname(track.audioPath.split('?')[0]).toLowerCase() || '.mp3';
         const downloadName =
           req.query.download === '1' ? `${track.title || 'track'}${ext}` : undefined;
         const publicUrl = getPublicStorageUrl(track.audioPath, { downloadFileName: downloadName });
         if (publicUrl) {
+          if (downloadName && /^https?:\/\//i.test(track.audioPath)) {
+            const upstream = await fetch(publicUrl, { signal: AbortSignal.timeout(30000) });
+            if (upstream.ok) {
+              const safeAscii =
+                track.title.replace(/[^\x20-\x7E]/g, '_').replace(/["\\/:*?<>|]/g, '_') || 'track';
+              const utf8Name = encodeURIComponent(`${track.title || 'track'}${ext}`);
+              res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mpeg');
+              res.setHeader(
+                'Content-Disposition',
+                `attachment; filename="${safeAscii}${ext}"; filename*=UTF-8''${utf8Name}`
+              );
+              const len = upstream.headers.get('content-length');
+              if (len) res.setHeader('Content-Length', len);
+              const buf = Buffer.from(await upstream.arrayBuffer());
+              res.end(buf);
+              return;
+            }
+          }
           res.redirect(302, publicUrl);
           return;
         }

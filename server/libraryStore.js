@@ -60,33 +60,48 @@ function mapDbTrack(row) {
   };
 }
 
+async function fetchAllRows(buildQuery, pageSize = 1000) {
+  const all = [];
+  for (let offset = 0; ; offset += pageSize) {
+    const { data, error } = await buildQuery(offset, offset + pageSize - 1);
+    if (error) throw new Error(error.message);
+    if (!Array.isArray(data) || data.length === 0) break;
+    all.push(...data);
+    if (data.length < pageSize) break;
+  }
+  return all;
+}
+
 export async function readLibrary() {
   if (isSupabaseConfigured()) {
     const client = getSupabaseReadClient();
-    const [tracksRes, playlistsRes, linksRes] = await Promise.all([
-      client.from('tracks').select('*').order('created_at', { ascending: false }),
-      client.from('playlists').select('*').order('created_at', { ascending: true }),
-      client
-        .from('playlist_tracks')
-        .select('playlist_id, track_id, position, added_at')
-        .order('position', { ascending: true })
-        .order('added_at', { ascending: true }),
+    const [trackRows, playlistRows, linkRows] = await Promise.all([
+      fetchAllRows((from, to) =>
+        client.from('tracks').select('*').order('created_at', { ascending: false }).range(from, to)
+      ),
+      fetchAllRows((from, to) =>
+        client.from('playlists').select('*').order('created_at', { ascending: true }).range(from, to)
+      ),
+      fetchAllRows((from, to) =>
+        client
+          .from('playlist_tracks')
+          .select('playlist_id, track_id, position, added_at')
+          .order('position', { ascending: true })
+          .order('added_at', { ascending: true })
+          .range(from, to)
+      ),
     ]);
 
-    if (tracksRes.error) throw new Error(tracksRes.error.message);
-    if (playlistsRes.error) throw new Error(playlistsRes.error.message);
-    if (linksRes.error) throw new Error(linksRes.error.message);
-
     const trackIdsByPlaylist = new Map();
-    for (const link of linksRes.data || []) {
+    for (const link of linkRows) {
       const list = trackIdsByPlaylist.get(link.playlist_id) || [];
       list.push(link.track_id);
       trackIdsByPlaylist.set(link.playlist_id, list);
     }
 
     return {
-      tracks: (tracksRes.data || []).map(mapDbTrack),
-      playlists: (playlistsRes.data || []).map((pl) => ({
+      tracks: trackRows.map(mapDbTrack),
+      playlists: playlistRows.map((pl) => ({
         id: pl.id,
         name: pl.name,
         trackIds: trackIdsByPlaylist.get(pl.id) || [],

@@ -42,6 +42,25 @@ export function getSupabaseConfig() {
   };
 }
 
+export function getExternalStorageConfig() {
+  const endpoint = (process.env.OBJECT_STORAGE_ENDPOINT || '').trim().replace(/\/+$/, '');
+  const bucket = (process.env.OBJECT_STORAGE_BUCKET || '').trim();
+  const region = (process.env.OBJECT_STORAGE_REGION || 'auto').trim() || 'auto';
+  const accessKeyId = (process.env.OBJECT_STORAGE_ACCESS_KEY_ID || '').trim();
+  const secretAccessKey = (process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY || '').trim();
+  const publicUrl = (process.env.OBJECT_STORAGE_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+
+  return {
+    configured: Boolean(endpoint && bucket && accessKeyId && secretAccessKey && publicUrl),
+    endpoint,
+    bucket,
+    region,
+    accessKeyId,
+    secretAccessKey,
+    publicUrl,
+  };
+}
+
 export function getAppPasscode() {
   return (process.env.APP_PASSCODE || '').trim();
 }

@@ -288,7 +288,7 @@ export async function convertYouTubeToMp3({
     throw new Error('Invalid YouTube URL');
   }
 
-  const allowedBitrates = new Set([128, 192, 256, 320]);
+  const allowedBitrates = new Set([96, 128, 192, 256, 320]);
   const targetBitrate = allowedBitrates.has(Number(bitrate)) ? Number(bitrate) : 192;
 
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
