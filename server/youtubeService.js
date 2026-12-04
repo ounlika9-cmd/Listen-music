@@ -18,6 +18,31 @@ const ALLOWED_YT_HOSTS = new Set([
 ]);
 
 const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+const TOOL_STATUS_TTL_MS = 5 * 60 * 1000;
+const VIDEO_INFO_TTL_MS = 15 * 60 * 1000;
+const SEARCH_CACHE_TTL_MS = 5 * 60 * 1000;
+
+let cachedToolStatus = null;
+const videoInfoCache = new Map();
+const searchCache = new Map();
+
+function readTtlCache(map, key, ttlMs) {
+  const hit = map.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.ts > ttlMs) {
+    map.delete(key);
+    return null;
+  }
+  return hit.value;
+}
+
+function writeTtlCache(map, key, value, maxSize = 80) {
+  if (map.size >= maxSize) {
+    const oldestKey = map.keys().next().value;
+    if (oldestKey !== undefined) map.delete(oldestKey);
+  }
+  map.set(key, { ts: Date.now(), value });
+}
 
 export function extractYouTubeVideoId(rawUrl) {
   if (typeof rawUrl !== 'string') return null;
@@ -86,6 +111,10 @@ export async function checkToolStatus() {
     };
   }
 
+  if (cachedToolStatus && Date.now() - cachedToolStatus.ts < TOOL_STATUS_TTL_MS) {
+    return cachedToolStatus.value;
+  }
+
   const { ytdlp, ffmpeg, ffprobe } = getToolPaths();
 
   const checkOne = async (bin, args) => {
@@ -104,12 +133,16 @@ export async function checkToolStatus() {
     checkOne(ffprobe, ['-version']),
   ]);
 
-  return {
+  const status = {
     ytdlp: ytdlpStatus,
     ffmpeg: ffmpegStatus,
     ffprobe: ffprobeStatus,
     node: { available: true, version: process.version, path: process.execPath },
   };
+  if (ytdlpStatus.available && ffmpegStatus.available) {
+    cachedToolStatus = { ts: Date.now(), value: status };
+  }
+  return status;
 }
 
 function buildBaseYtDlpArgs() {
@@ -132,6 +165,11 @@ export async function fetchVideoInfo(rawUrl) {
     throw new Error('Invalid YouTube URL');
   }
 
+  const cached = readTtlCache(videoInfoCache, normalized.videoId, VIDEO_INFO_TTL_MS);
+  if (cached) {
+    return cached;
+  }
+
   const { ytdlp } = getToolPaths();
   const args = [
     ...buildBaseYtDlpArgs(),
@@ -146,7 +184,7 @@ export async function fetchVideoInfo(rawUrl) {
   });
 
   const info = JSON.parse(stdout);
-  return {
+  const formatted = {
     videoId: info.id || normalized.videoId,
     url: normalized.url,
     title: info.title || 'Untitled Track',
@@ -155,15 +193,23 @@ export async function fetchVideoInfo(rawUrl) {
     thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
     channel: info.channel || info.uploader || '',
   };
+  writeTtlCache(videoInfoCache, normalized.videoId, formatted);
+  return formatted;
 }
 
-export async function searchYouTube(query, limit = 8) {
+export async function searchYouTube(query, limit = 6) {
   const cleanQuery = typeof query === 'string' ? query.trim() : '';
   if (!cleanQuery) {
     return [];
   }
 
-  const boundedLimit = Math.max(1, Math.min(12, Number(limit) || 8));
+  const boundedLimit = Math.max(1, Math.min(12, Number(limit) || 6));
+  const cacheKey = `${boundedLimit}:${cleanQuery.toLowerCase()}`;
+  const cached = readTtlCache(searchCache, cacheKey, SEARCH_CACHE_TTL_MS);
+  if (cached) {
+    return cached;
+  }
+
   const { ytdlp } = getToolPaths();
   const args = [
     '--no-warnings',
@@ -182,18 +228,25 @@ export async function searchYouTube(query, limit = 8) {
   const parsed = JSON.parse(stdout);
   const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
 
-  return entries
+  const results = entries
     .filter((entry) => entry && entry.id)
-    .map((entry) => ({
-      videoId: entry.id,
-      url: `https://www.youtube.com/watch?v=${entry.id}`,
-      title: entry.title || 'Untitled',
-      artist: entry.channel || entry.uploader || 'YouTube',
-      duration: Math.round(Number(entry.duration) || 0),
-      thumbnail:
-        entry.thumbnails?.[entry.thumbnails.length - 1]?.url ||
-        `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`,
-    }));
+    .map((entry) => {
+      const item = {
+        videoId: entry.id,
+        url: `https://www.youtube.com/watch?v=${entry.id}`,
+        title: entry.title || 'Untitled',
+        artist: entry.channel || entry.uploader || 'YouTube',
+        duration: Math.round(Number(entry.duration) || 0),
+        thumbnail:
+          entry.thumbnails?.[entry.thumbnails.length - 1]?.url ||
+          `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`,
+      };
+      writeTtlCache(videoInfoCache, entry.id, { ...item, channel: item.artist });
+      return item;
+    });
+
+  writeTtlCache(searchCache, cacheKey, results, 50);
+  return results;
 }
 
 export async function probeAudioDuration(filePath) {
@@ -223,6 +276,8 @@ export async function convertYouTubeToMp3({
   url,
   title,
   artist,
+  duration = 0,
+  thumbnail = '',
   bitrate = 192,
   onProgress = () => {},
   signal,
@@ -236,31 +291,42 @@ export async function convertYouTubeToMp3({
   const allowedBitrates = new Set([128, 192, 256, 320]);
   const targetBitrate = allowedBitrates.has(Number(bitrate)) ? Number(bitrate) : 192;
 
-  onProgress({ stage: 'fetching_info', percent: 5, message: 'Fetching video metadata...' });
-  const info = await fetchVideoInfo(normalized.url);
+  const cleanTitle = typeof title === 'string' ? title.trim() : '';
+  const cleanArtist = typeof artist === 'string' ? artist.trim() : '';
+
+  let info;
+  if (cleanTitle && cleanArtist) {
+    info = {
+      videoId: normalized.videoId,
+      url: normalized.url,
+      title: cleanTitle,
+      artist: cleanArtist,
+      duration: Math.round(Number(duration) || 0),
+      thumbnail: thumbnail || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
+    };
+  } else {
+    onProgress({ stage: 'fetching_info', percent: 5, message: 'Fetching video metadata...' });
+    info = await fetchVideoInfo(normalized.url);
+  }
 
   const trackId = crypto.randomUUID();
   const outputTemplate = path.join(AUDIO_DIR, `${trackId}.%(ext)s`);
   const finalAudioPath = path.join(AUDIO_DIR, `${trackId}.mp3`);
   const finalCoverPath = path.join(COVERS_DIR, `${trackId}.jpg`);
 
-  const finalTitle = (typeof title === 'string' && title.trim()) || info.title;
-  const finalArtist = (typeof artist === 'string' && artist.trim()) || info.artist;
+  const finalTitle = cleanTitle || info.title;
+  const finalArtist = cleanArtist || info.artist;
 
   const { ytdlp } = getToolPaths();
   const args = [
     ...buildBaseYtDlpArgs(),
     '-f',
-    'bestaudio/best',
+    'bestaudio[ext=m4a]/bestaudio/best',
     '-x',
     '--audio-format',
     'mp3',
     '--audio-quality',
     `${targetBitrate}K`,
-    '--write-thumbnail',
-    '--convert-thumbnails',
-    'jpg',
-    '--embed-thumbnail',
     '--add-metadata',
     '--newline',
     '--progress',
@@ -270,6 +336,12 @@ export async function convertYouTubeToMp3({
   ];
 
   onProgress({ stage: 'downloading', percent: 10, message: 'Starting audio download...' });
+
+  // Download cover thumbnail concurrently while audio downloads & converts
+  const coverPromise = downloadCoverFallback(
+    info.thumbnail || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
+    finalCoverPath
+  );
 
   let keepFinalMp3 = false;
   try {
@@ -297,11 +369,11 @@ export async function convertYouTubeToMp3({
           return;
         }
 
-        if (line.includes('[EmbedThumbnail]') || line.includes('[Metadata]')) {
+        if (line.includes('[Metadata]')) {
           onProgress({
             stage: 'tagging',
             percent: 93,
-            message: 'Saving cover art and tags...',
+            message: 'Saving tags...',
           });
         }
       },
@@ -318,24 +390,11 @@ export async function convertYouTubeToMp3({
       artist: sanitizeMetadataValue(finalArtist),
     });
 
-    // Move thumbnail written by yt-dlp into COVERS_DIR if present, or fallback download
-    let coverFile = null;
-    const generatedCover = path.join(AUDIO_DIR, `${trackId}.jpg`);
-    const hasGeneratedCover = await fs
-      .stat(generatedCover)
-      .then((s) => s.isFile())
-      .catch(() => false);
-
-    if (hasGeneratedCover) {
-      await fs.rename(generatedCover, finalCoverPath);
-      coverFile = `${trackId}.jpg`;
-    } else if (info.thumbnail) {
-      const saved = await downloadCoverFallback(info.thumbnail, finalCoverPath);
-      if (saved) coverFile = `${trackId}.jpg`;
-    }
+    const coverSaved = await coverPromise;
+    const coverFile = coverSaved ? `${trackId}.jpg` : null;
 
     const audioStat = await fs.stat(finalAudioPath);
-    const measuredDuration = (await probeAudioDuration(finalAudioPath)) || info.duration || 0;
+    const measuredDuration = info.duration > 0 ? info.duration : await probeAudioDuration(finalAudioPath);
 
     let audioPath = null;
     let coverPath = null;

@@ -530,7 +530,7 @@ export function createApiRouter() {
       return;
     }
 
-    const { url, title, artist, bitrate } = req.body || {};
+    const { url, title, artist, duration, thumbnail, bitrate } = req.body || {};
     const normalized = normalizeYouTubeUrl(url);
     if (!normalized) {
       res.status(400).json({ error: 'Please provide a valid YouTube video URL.' });
@@ -541,6 +541,8 @@ export function createApiRouter() {
       url: normalized.url,
       title,
       artist,
+      duration,
+      thumbnail,
       bitrate: Number(bitrate) || 192,
     });
     res.status(202).json({ job });

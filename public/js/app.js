@@ -31,6 +31,7 @@ const state = {
   searchQuery: '',
   selectedBitrate: 192,
   previewedUrl: null,
+  previewedMeta: null,
   jobs: new Map(),
   health: null,
   deferredInstallPrompt: null,
@@ -465,7 +466,10 @@ async function syncAllTracksOffline() {
 
   const worker = async () => {
     while (cursor < missing.length) {
-      if (navigator.onLine === false) break;
+      if (navigator.onLine === false || hasActiveConversion()) {
+        if (hasActiveConversion()) state.needsOfflineResync = true;
+        break;
+      }
       const track = missing[cursor];
       cursor += 1;
       try {
@@ -860,6 +864,11 @@ async function handlePreviewUrl() {
       body: JSON.stringify({ url }),
     });
     state.previewedUrl = info.url;
+    state.previewedMeta = {
+      url: info.url,
+      duration: info.duration || 0,
+      thumbnail: info.thumbnail || '',
+    };
     els.ytPreviewThumb.src = info.thumbnail;
     els.ytCustomTitle.value = info.title;
     els.ytCustomArtist.value = info.artist;
@@ -872,13 +881,24 @@ async function handlePreviewUrl() {
   }
 }
 
-async function startConversion({ url, title, artist }) {
+function hasActiveConversion() {
+  for (const job of state.jobs.values()) {
+    if (job.status === 'queued' || job.status === 'running') {
+      return true;
+    }
+  }
+  return false;
+}
+
+async function startConversion({ url, title, artist, duration, thumbnail }) {
   try {
     const payload = {
       url,
       bitrate: state.selectedBitrate,
       ...(title ? { title } : {}),
       ...(artist ? { artist } : {}),
+      ...(duration ? { duration } : {}),
+      ...(thumbnail ? { thumbnail } : {}),
     };
 
     const { job } = await apiJson('/api/youtube/convert', {
@@ -1004,10 +1024,13 @@ function subscribeToJob(jobId) {
       }
     };
     pollOnce();
-    pollTimer = setInterval(pollOnce, 1500);
+    pollTimer = setInterval(pollOnce, 900);
   };
 
-  if (typeof EventSource !== 'undefined') {
+  const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
+  const preferPolling = !isLocalHost || state.health?.vercel || state.health?.converterRemote;
+
+  if (!preferPolling && typeof EventSource !== 'undefined') {
     source = new EventSource(`/api/youtube/jobs/${encodeURIComponent(jobId)}/events`);
     source.onmessage = (event) => {
       try {
@@ -1025,11 +1048,6 @@ function subscribeToJob(jobId) {
       startPolling();
     };
   } else {
-    startPolling();
-  }
-
-  // Vercel serverless proxy functions can close SSE streams early; keep polling active.
-  if (state.health?.vercel || state.health?.converterRemote) {
     startPolling();
   }
 }
@@ -1174,6 +1192,8 @@ async function handleYouTubeSearch(e) {
                 url: item.url,
                 title: item.title,
                 artist: item.artist,
+                duration: item.duration,
+                thumbnail: item.thumbnail,
               });
               window.scrollTo({ top: 0, behavior: 'smooth' });
             },
@@ -1719,6 +1739,8 @@ function bindEvents() {
       url,
       title: useCustom ? els.ytCustomTitle.value.trim() : undefined,
       artist: useCustom ? els.ytCustomArtist.value.trim() : undefined,
+      duration: useCustom ? state.previewedMeta?.duration : undefined,
+      thumbnail: useCustom ? state.previewedMeta?.thumbnail : undefined,
     });
   });
 

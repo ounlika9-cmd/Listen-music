@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
-import { addTrack } from './libraryStore.js';
+import { addTrack, updateTrack } from './libraryStore.js';
 import { findLyricsForTrack } from './lyricsService.js';
 import { convertYouTubeToMp3 } from './youtubeService.js';
 
@@ -10,7 +10,7 @@ class ConversionJobManager {
     this.emitter = new EventEmitter();
   }
 
-  startJob({ url, title, artist, bitrate }) {
+  startJob({ url, title, artist, duration, thumbnail, bitrate }) {
     const id = crypto.randomUUID();
     const controller = new AbortController();
 
@@ -38,6 +38,8 @@ class ConversionJobManager {
           url,
           title,
           artist,
+          duration,
+          thumbnail,
           bitrate,
           signal: controller.signal,
           onProgress: (progress) => {
@@ -48,13 +50,6 @@ class ConversionJobManager {
           },
         });
 
-        try {
-          const { lyrics } = await findLyricsForTrack(track);
-          if (lyrics) track.lyrics = lyrics;
-        } catch {
-          // Lyrics lookup is best-effort
-        }
-
         const saved = await addTrack(track);
         job.status = 'completed';
         job.stage = 'completed';
@@ -62,6 +57,9 @@ class ConversionJobManager {
         job.message = 'Conversion completed';
         job.track = saved;
         this.#emitUpdate(job);
+
+        // Fetch lyrics asynchronously after completion so conversion finishes immediately
+        this.#attachLyricsInBackground(saved);
       } catch (err) {
         job.status = 'failed';
         job.stage = 'failed';
@@ -72,6 +70,20 @@ class ConversionJobManager {
     })();
 
     return this.getPublicJob(id);
+  }
+
+  #attachLyricsInBackground(track) {
+    if (!track?.id) return;
+    (async () => {
+      try {
+        const { lyrics } = await findLyricsForTrack(track);
+        if (lyrics) {
+          await updateTrack(track.id, { lyrics });
+        }
+      } catch {
+        // Lyrics lookup is best-effort background enrichment
+      }
+    })();
   }
 
   getPublicJob(id) {
