@@ -39,6 +39,7 @@ import {
   probeAudioDuration,
   searchYouTube,
 } from '../youtubeService.js';
+import { findLyricsForTrack } from '../lyricsService.js';
 
 const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.webm', '.opus']);
 
@@ -248,6 +249,7 @@ export function createApiRouter() {
         title: req.body?.title,
         artist: req.body?.artist,
         favorite: req.body?.favorite,
+        lyrics: req.body?.lyrics,
         incrementPlayCount: Boolean(req.body?.incrementPlayCount),
       });
       if (!updated) {
@@ -255,6 +257,25 @@ export function createApiRouter() {
         return;
       }
       res.json({ track: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/tracks/:id/lyrics/fetch', requireWritePasscode, async (req, res, next) => {
+    try {
+      const track = await getTrackById(req.params.id);
+      if (!track) {
+        res.status(404).json({ error: 'Track not found' });
+        return;
+      }
+      const { lyrics, source } = await findLyricsForTrack(track);
+      if (!lyrics) {
+        res.json({ found: false, track, source: null });
+        return;
+      }
+      const updated = await updateTrack(track.id, { lyrics });
+      res.json({ found: true, track: updated, source });
     } catch (err) {
       next(err);
     }

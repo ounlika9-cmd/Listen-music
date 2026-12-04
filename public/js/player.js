@@ -1,4 +1,5 @@
 import { getOfflineTrack } from './offlineStore.js';
+import { normalizeArtistKey } from './queueHelpers.js';
 
 export class BackgroundAudioEngine extends EventTarget {
   constructor() {
@@ -159,10 +160,18 @@ export class BackgroundAudioEngine extends EventTarget {
     }
 
     if (this.shuffle && this.queue.length > 1) {
-      let randIdx = this.currentIndex;
-      while (randIdx === this.currentIndex) {
-        randIdx = Math.floor(Math.random() * this.queue.length);
+      const currentArtist = normalizeArtistKey(this.currentTrack?.artist);
+      const otherArtistIndices = [];
+      const fallbackIndices = [];
+      for (let i = 0; i < this.queue.length; i += 1) {
+        if (i === this.currentIndex) continue;
+        fallbackIndices.push(i);
+        if (normalizeArtistKey(this.queue[i]?.artist) !== currentArtist) {
+          otherArtistIndices.push(i);
+        }
       }
+      const pool = otherArtistIndices.length > 0 ? otherArtistIndices : fallbackIndices;
+      const randIdx = pool[Math.floor(Math.random() * pool.length)];
       await this.playAt(randIdx);
       return;
     }

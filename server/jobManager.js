@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { addTrack } from './libraryStore.js';
+import { findLyricsForTrack } from './lyricsService.js';
 import { convertYouTubeToMp3 } from './youtubeService.js';
 
 class ConversionJobManager {
@@ -46,6 +47,13 @@ class ConversionJobManager {
             this.#emitUpdate(job);
           },
         });
+
+        try {
+          const { lyrics } = await findLyricsForTrack(track);
+          if (lyrics) track.lyrics = lyrics;
+        } catch {
+          // Lyrics lookup is best-effort
+        }
 
         const saved = await addTrack(track);
         job.status = 'completed';

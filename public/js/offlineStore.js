@@ -95,6 +95,7 @@ export async function saveTrackOffline(track) {
         bitrate: track.bitrate,
         sizeBytes: track.sizeBytes,
         favorite: Boolean(track.favorite),
+        lyrics: track.lyrics || null,
         createdAt: track.createdAt,
       },
       audioBlob,

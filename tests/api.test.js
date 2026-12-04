@@ -15,6 +15,8 @@ delete process.env.APP_PASSCODE;
 const { TEMP_DIR, ensureStorageDirs, resolveBinary } = await import('../server/config.js');
 const { createApp } = await import('../server/index.js');
 const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/youtubeService.js');
+const { cleanTrackTitleForSearch } = await import('../server/lyricsService.js');
+const { interleaveByArtist, normalizeArtistKey, parseLyrics } = await import('../public/js/queueHelpers.js');
 
 const execFileAsync = promisify(execFile);
 
@@ -36,6 +38,41 @@ test('YouTube URL validation & normalization', () => {
   assert.equal(extractYouTubeVideoId('javascript:alert(1)'), null);
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=short'), null);
   assert.equal(extractYouTubeVideoId('not a url'), null);
+});
+
+test('Artist interleaving avoids consecutive tracks by the same artist', () => {
+  const tracks = [
+    ...Array.from({ length: 30 }, (_, i) => ({ id: `sp-${i}`, artist: 'ពេជ្រ សោភា' })),
+    ...Array.from({ length: 29 }, (_, i) => ({ id: `sl-${i}`, artist: 'ពេជ្រ សូលីកា' })),
+    ...Array.from({ length: 18 }, (_, i) => ({ id: `kn-${i}`, artist: 'ឱក សុគន្ធកញ្ញា' })),
+    { id: 'kn-18', artist: 'Aok Sokunkanha - ឱក សុគន្ធកញ្ញា' },
+  ];
+
+  const mixed = interleaveByArtist(tracks, 'sp-5');
+  assert.equal(mixed.length, tracks.length);
+  assert.equal(mixed[0].id, 'sp-5');
+
+  for (let i = 1; i < mixed.length; i += 1) {
+    assert.notEqual(
+      normalizeArtistKey(mixed[i].artist),
+      normalizeArtistKey(mixed[i - 1].artist),
+      `Consecutive artist at index ${i}`
+    );
+  }
+});
+
+test('Lyrics parsing and title cleaning', () => {
+  assert.equal(cleanTrackTitleForSearch('គ្មានឱកាស (Timeless) | Official MV #RHM'), 'គ្មានឱកាស');
+  assert.equal(cleanTrackTitleForSearch('គេជាអ្នកណា (Because of Her) | Official Audio'), 'គេជាអ្នកណា');
+
+  const synced = parseLyrics('[00:10.50] Line one\n[00:20.00] Line two');
+  assert.equal(synced.synced, true);
+  assert.equal(synced.lines.length, 2);
+  assert.equal(synced.lines[0].time, 10.5);
+
+  const plain = parseLyrics('Verse 1\nVerse 2');
+  assert.equal(plain.synced, false);
+  assert.equal(plain.lines.length, 2);
 });
 
 test('HTTP API health, upload, range streaming, playlists, and passcode protection', async (t) => {
@@ -105,16 +142,21 @@ test('HTTP API health, upload, range streaming, playlists, and passcode protecti
   const chunk = await rangeRes.arrayBuffer();
   assert.equal(chunk.byteLength, 128);
 
-  // 4. Patch track favorite & title
+  // 4. Patch track favorite, title, and lyrics
   const patchRes = await fetch(`${baseUrl}/api/tracks/${createdTrack.id}`, {
     method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ favorite: true, title: 'Updated Song' }),
+    body: JSON.stringify({
+      favorite: true,
+      title: 'Updated Song',
+      lyrics: '[00:01.00] Test Lyric Line',
+    }),
   });
   assert.equal(patchRes.status, 200);
   const patched = await patchRes.json();
   assert.equal(patched.track.favorite, true);
   assert.equal(patched.track.title, 'Updated Song');
+  assert.equal(patched.track.lyrics, '[00:01.00] Test Lyric Line');
 
   // 5. Playlist CRUD
   const plCreate = await fetch(`${baseUrl}/api/playlists`, {

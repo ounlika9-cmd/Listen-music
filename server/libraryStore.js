@@ -26,6 +26,7 @@ async function withLock(fn) {
 function mapLocalTrack(track) {
   return {
     ...track,
+    lyrics: track.lyrics || null,
     audioUrl: `/api/stream/${encodeURIComponent(track.id)}`,
     coverUrl: `/api/cover/${encodeURIComponent(track.id)}`,
   };
@@ -48,6 +49,7 @@ function mapDbTrack(row) {
     videoId: row.video_id || null,
     favorite: Boolean(row.favorite),
     playCount: Number(row.play_count) || 0,
+    lyrics: row.lyrics || null,
     createdAt: row.created_at,
     audioUrl: row.audio_path
       ? getPublicStorageUrl(row.audio_path)
@@ -136,6 +138,7 @@ export async function addTrack(track) {
       video_id: track.videoId || null,
       favorite: Boolean(track.favorite),
       play_count: Number(track.playCount) || 0,
+      lyrics: typeof track.lyrics === 'string' ? track.lyrics : null,
       created_at: track.createdAt || new Date().toISOString(),
     };
 
@@ -189,6 +192,9 @@ export async function updateTrack(id, patch) {
     if (typeof patch.favorite === 'boolean') {
       updates.favorite = patch.favorite;
     }
+    if (patch.lyrics !== undefined) {
+      updates.lyrics = typeof patch.lyrics === 'string' && patch.lyrics.trim() ? patch.lyrics.trim() : null;
+    }
     if (patch.incrementPlayCount) {
       updates.play_count = (Number(current.play_count) || 0) + 1;
     }
@@ -219,6 +225,9 @@ export async function updateTrack(id, patch) {
       ...(typeof patch.title === 'string' && patch.title.trim() ? { title: patch.title.trim() } : {}),
       ...(typeof patch.artist === 'string' && patch.artist.trim() ? { artist: patch.artist.trim() } : {}),
       ...(typeof patch.favorite === 'boolean' ? { favorite: patch.favorite } : {}),
+      ...(patch.lyrics !== undefined
+        ? { lyrics: typeof patch.lyrics === 'string' && patch.lyrics.trim() ? patch.lyrics.trim() : null }
+        : {}),
       ...(patch.incrementPlayCount ? { playCount: (current.playCount || 0) + 1 } : {}),
     };
 
