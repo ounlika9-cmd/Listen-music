@@ -15,7 +15,7 @@ delete process.env.APP_PASSCODE;
 const { TEMP_DIR, ensureStorageDirs, resolveBinary } = await import('../server/config.js');
 const { createApp } = await import('../server/index.js');
 const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/youtubeService.js');
-const { cleanTrackTitleForSearch } = await import('../server/lyricsService.js');
+const { cleanTrackTitleForSearch, extractLyricsFromDescription } = await import('../server/lyricsService.js');
 const { interleaveByArtist, normalizeArtistKey, parseLyrics } = await import('../public/js/queueHelpers.js');
 
 const execFileAsync = promisify(execFile);
@@ -73,6 +73,17 @@ test('Lyrics parsing and title cleaning', () => {
   const plain = parseLyrics('Verse 1\nVerse 2');
   assert.equal(plain.synced, false);
   assert.equal(plain.lines.length, 2);
+
+  const extracted = extractLyricsFromDescription([
+    'បទ : យូរដែរហើយ',
+    'ច្រៀង : ពេជ្រ សូលីកា',
+    'ប្រភព : https://youtu.be/abc',
+    ...Array.from({ length: 14 }, (_, i) => `ជួរទំនុកច្រៀងទី ${i + 1}`),
+    '• សូមកុំយកវីដេអូទៅផុសបន្ត',
+  ].join('\n'));
+  assert.ok(extracted);
+  assert.equal(extracted.includes('https://'), false);
+  assert.equal(extracted.split('\n').length, 14);
 });
 
 test('HTTP API health, upload, range streaming, playlists, and passcode protection', async (t) => {

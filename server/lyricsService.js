@@ -113,6 +113,59 @@ function formatLrcTimestamp(ms) {
   return `[${String(mins).padStart(2, '0')}:${secs.toFixed(2).padStart(5, '0')}]`;
 }
 
+async function extractSubtitlesFromInfo(info) {
+  const subs = info?.subtitles || {};
+  const langPriority = ['km', 'km-KH', 'en', ...Object.keys(subs)];
+
+  for (const lang of langPriority) {
+    if (!lang || lang === 'live_chat' || !Array.isArray(subs[lang])) continue;
+    const json3Track = subs[lang].find((s) => s.ext === 'json3');
+    if (!json3Track?.url) continue;
+    const capRes = await fetch(json3Track.url, { signal: AbortSignal.timeout(8000) });
+    if (!capRes.ok) continue;
+    const capJson = await capRes.json();
+    const lines = [];
+    for (const ev of capJson.events || []) {
+      if (!Array.isArray(ev.segs)) continue;
+      const text = ev.segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
+      if (!text || /^\[.*\]$/.test(text)) continue;
+      lines.push(`${formatLrcTimestamp(ev.tStartMs || 0)} ${text}`);
+    }
+    if (lines.length >= 4) {
+      return lines.join('\n');
+    }
+  }
+  return null;
+}
+
+export function extractLyricsFromDescription(description) {
+  const rawLines = String(description || '').split(/\r?\n/);
+  const skipPattern =
+    /(https?:\/\/|youtu\.be|facebook|instagram|tiktok|youtube|subscribe|copyright|follow|executive producer|creative director|composer|melody|production|director|assist|dop|gaffer|crews|rhm|hang meas|សូមកុំ|គ្មានបំណងបំពាន|អរគុណសម្រាប់ការទស្សនា|ទស្សនា\s*full|ស្ដាប់បទពេញ|បទ\s*:|ច្រៀង\s*:|ប្រភព\s*:|រចនា\s*:|និពន្ធ|សម្រួលតន្ត្រី|ច្រៀងដោយ|ប្រភព|បទ៖|^#|^•|^-{3,}|^={3,})/i;
+
+  const kept = [];
+  for (const raw of rawLines) {
+    const trimmed = raw.trim();
+    if (!trimmed) {
+      if (kept.length > 0 && kept[kept.length - 1] !== '') {
+        kept.push('');
+      }
+      continue;
+    }
+    if (skipPattern.test(trimmed)) continue;
+    if (trimmed.length > 140) continue;
+    kept.push(trimmed);
+  }
+
+  while (kept[0] === '') kept.shift();
+  while (kept[kept.length - 1] === '') kept.pop();
+
+  const nonEmpty = kept.filter(Boolean);
+  if (nonEmpty.length < 12) return null;
+
+  return kept.join('\n');
+}
+
 export async function fetchYouTubeUploadedSubtitles(track) {
   if (IS_VERCEL) return null;
   const rawUrl = track.sourceUrl || (track.videoId ? `https://www.youtube.com/watch?v=${track.videoId}` : null);
@@ -135,26 +188,55 @@ export async function fetchYouTubeUploadedSubtitles(track) {
       { timeout: 20000, maxBuffer: 10 * 1024 * 1024 }
     );
     const info = JSON.parse(stdout);
-    const subs = info.subtitles || {};
-    const langPriority = ['km', 'km-KH', 'en', ...Object.keys(subs)];
+    const fromSubs = await extractSubtitlesFromInfo(info);
+    if (fromSubs) return { lyrics: fromSubs, source: 'youtube_subtitles' };
 
-    for (const lang of langPriority) {
-      if (!lang || lang === 'live_chat' || !Array.isArray(subs[lang])) continue;
-      const json3Track = subs[lang].find((s) => s.ext === 'json3');
-      if (!json3Track?.url) continue;
-      const capRes = await fetch(json3Track.url, { signal: AbortSignal.timeout(8000) });
-      if (!capRes.ok) continue;
-      const capJson = await capRes.json();
-      const lines = [];
-      for (const ev of capJson.events || []) {
-        if (!Array.isArray(ev.segs)) continue;
-        const text = ev.segs.map((s) => s.utf8 || '').join('').replace(/\s+/g, ' ').trim();
-        if (!text || /^\[.*\]$/.test(text)) continue;
-        lines.push(`${formatLrcTimestamp(ev.tStartMs || 0)} ${text}`);
+    const fromDesc = extractLyricsFromDescription(info.description);
+    if (fromDesc) return { lyrics: fromDesc, source: 'youtube_description' };
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export async function searchYouTubeLyricVideos(track) {
+  if (IS_VERCEL) return null;
+  const cleanTitle = cleanTrackTitleForSearch(track.title);
+  if (!cleanTitle) return null;
+
+  const ytdlp = resolveBinary('yt-dlp');
+  const artist = getArtistVariants(track.artist)[0] || '';
+  try {
+    const { stdout } = await execFileAsync(
+      ytdlp,
+      [
+        '--no-warnings',
+        '--skip-download',
+        '--dump-single-json',
+        '--js-runtimes',
+        `node:${process.execPath}`,
+        `ytsearch4:${cleanTitle} ${artist} lyrics`,
+      ],
+      { timeout: 25000, maxBuffer: 20 * 1024 * 1024 }
+    );
+    const parsed = JSON.parse(stdout);
+    const entries = (parsed.entries || []).filter((e) => {
+      if (!e || !e.title) return false;
+      const cand = cleanTrackTitleForSearch(e.title).toLowerCase();
+      if (!cand.includes(cleanTitle.toLowerCase())) return false;
+      if (track.duration > 0 && e.duration > 0 && Math.abs(e.duration - track.duration) > 45) {
+        return false;
       }
-      if (lines.length >= 4) {
-        return lines.join('\n');
-      }
+      return true;
+    });
+
+    for (const entry of entries) {
+      const fromSubs = await extractSubtitlesFromInfo(entry);
+      if (fromSubs) return { lyrics: fromSubs, source: 'youtube_lyric_subtitles' };
+    }
+    for (const entry of entries) {
+      const fromDesc = extractLyricsFromDescription(entry.description);
+      if (fromDesc) return { lyrics: fromDesc, source: 'youtube_lyric_description' };
     }
     return null;
   } catch {
@@ -168,9 +250,14 @@ export async function findLyricsForTrack(track) {
     return { lyrics: fromLrclib, source: 'lrclib' };
   }
 
-  const fromYouTubeSubs = await fetchYouTubeUploadedSubtitles(track);
-  if (fromYouTubeSubs) {
-    return { lyrics: fromYouTubeSubs, source: 'youtube_subtitles' };
+  const fromOwnVideo = await fetchYouTubeUploadedSubtitles(track);
+  if (fromOwnVideo) {
+    return fromOwnVideo;
+  }
+
+  const fromLyricSearch = await searchYouTubeLyricVideos(track);
+  if (fromLyricSearch) {
+    return fromLyricSearch;
   }
 
   return { lyrics: null, source: null };

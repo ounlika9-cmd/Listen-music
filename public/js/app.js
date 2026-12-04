@@ -1198,6 +1198,31 @@ async function handleFetchLyrics() {
   }
 }
 
+function formatLrcLineTime(seconds) {
+  const s = Math.max(0, Number(seconds) || 0);
+  const mins = Math.floor(s / 60);
+  const rem = s - mins * 60;
+  return `[${String(mins).padStart(2, '0')}:${rem.toFixed(2).padStart(5, '0')}]`;
+}
+
+async function saveTrackLyrics(track, rawLyrics) {
+  const { track: updated } = await apiJson(
+    `/api/tracks/${encodeURIComponent(track.id)}`,
+    {
+      method: 'PATCH',
+      body: JSON.stringify({ lyrics: rawLyrics }),
+    }
+  );
+  const idx = state.tracks.findIndex((x) => x.id === updated.id);
+  if (idx !== -1) state.tracks[idx] = updated;
+  player.syncUpdatedTrack(updated);
+  saveLibraryCache(state.tracks, state.playlists);
+  renderLyrics();
+  if (state.offlineIds.has(updated.id)) {
+    saveTrackOffline(updated).catch(() => {});
+  }
+}
+
 function openLyricsEditor() {
   const track = player.currentTrack;
   if (!track) return;
@@ -1206,18 +1231,38 @@ function openLyricsEditor() {
     style: 'margin:0 0 6px;color:#98a2b3;font-size:0.84rem;',
   });
   const textarea = el('textarea', {
-    rows: '10',
+    rows: '9',
     style:
       'width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.18);background:rgba(9,11,16,0.72);color:#f3f5f9;font-family:inherit;font-size:0.9rem;line-height:1.65;resize:vertical;outline:none;',
   });
   textarea.value = track.lyrics || '';
 
+  const tapSyncBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-secondary',
+    textContent: t('tapSyncBtn'),
+    style: 'flex:1;',
+    onClick: () => {
+      const cleanLines = textarea.value
+        .split(/\r?\n/)
+        .map((l) => l.replace(/^\s*\[\d{1,3}:\d{2}(?:\.\d{1,3})?\]\s*/, '').trim())
+        .filter(Boolean);
+      if (cleanLines.length === 0) return;
+      openTapSyncStudio(track, cleanLines);
+    },
+  });
+
   const saveBtn = el('button', {
     type: 'submit',
     className: 'btn btn-primary',
     textContent: t('saveBtn'),
-    style: 'width:100%;margin-top:6px;',
+    style: 'flex:1;',
   });
+
+  const actionsRow = el('div', { style: 'display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;' }, [
+    tapSyncBtn,
+    saveBtn,
+  ]);
 
   const form = el(
     'form',
@@ -1226,21 +1271,7 @@ function openLyricsEditor() {
       onSubmit: async (e) => {
         e.preventDefault();
         try {
-          const { track: updated } = await apiJson(
-            `/api/tracks/${encodeURIComponent(track.id)}`,
-            {
-              method: 'PATCH',
-              body: JSON.stringify({ lyrics: textarea.value }),
-            }
-          );
-          const idx = state.tracks.findIndex((x) => x.id === updated.id);
-          if (idx !== -1) state.tracks[idx] = updated;
-          player.syncUpdatedTrack(updated);
-          saveLibraryCache(state.tracks, state.playlists);
-          renderLyrics();
-          if (state.offlineIds.has(updated.id)) {
-            saveTrackOffline(updated).catch(() => {});
-          }
+          await saveTrackLyrics(track, textarea.value);
           closeModal();
           showToast(t('lyricsSaved'));
         } catch (err) {
@@ -1248,11 +1279,118 @@ function openLyricsEditor() {
         }
       },
     },
-    [hint, textarea, saveBtn]
+    [hint, textarea, actionsRow]
   );
 
   openModal(t('lyricsModalTitle'), [form]);
   setTimeout(() => textarea.focus(), 60);
+}
+
+function openTapSyncStudio(track, lines) {
+  const stamped = new Array(lines.length).fill(null);
+  let cursor = 0;
+
+  player.seekTo(0);
+  if (!player.isPlaying) {
+    player.togglePlay();
+  }
+
+  const counterEl = el('div', {
+    style: 'font-family:var(--font-mono);font-size:0.8rem;color:#98a2b3;',
+  });
+  const currentPreview = el('div', {
+    style:
+      'padding:14px;border-radius:14px;background:rgba(245,158,11,0.12);border:1px solid rgba(245,158,11,0.4);font-size:1rem;font-weight:700;color:#fcd34d;min-height:60px;display:flex;align-items:center;',
+  });
+  const nextPreview = el('div', {
+    style: 'font-size:0.84rem;color:#98a2b3;min-height:24px;',
+  });
+
+  const updatePreview = () => {
+    counterEl.textContent = `${Math.min(cursor + 1, lines.length)} / ${lines.length} (${formatDuration(player.currentTime)})`;
+    if (cursor < lines.length) {
+      currentPreview.textContent = lines[cursor];
+      nextPreview.textContent = lines[cursor + 1] ? `→ ${lines[cursor + 1]}` : '✓';
+    } else {
+      currentPreview.textContent = `✓ ${t('tapSyncDone')}`;
+      nextPreview.textContent = '';
+    }
+  };
+
+  const stampCurrent = () => {
+    if (cursor >= lines.length) return;
+    stamped[cursor] = `${formatLrcLineTime(player.currentTime)} ${lines[cursor]}`;
+    cursor += 1;
+    updatePreview();
+  };
+
+  const undoLast = () => {
+    if (cursor <= 0) return;
+    cursor -= 1;
+    stamped[cursor] = null;
+    updatePreview();
+  };
+
+  const stampBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-primary btn-lg',
+    textContent: t('tapSyncStampBtn'),
+    onClick: stampCurrent,
+  });
+
+  const undoBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-ghost',
+    textContent: t('tapSyncUndoBtn'),
+    style: 'flex:1;',
+    onClick: undoLast,
+  });
+
+  const finishBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-secondary',
+    textContent: t('tapSyncDone'),
+    style: 'flex:1;',
+    onClick: async () => {
+      cleanupKeyListener();
+      const lrcOutput = lines
+        .map((line, i) => stamped[i] || `${formatLrcLineTime(player.currentTime)} ${line}`)
+        .join('\n');
+      try {
+        await saveTrackLyrics(track, lrcOutput);
+        closeModal();
+        showToast(t('lyricsSaved'));
+      } catch (err) {
+        showToast(err.message);
+      }
+    },
+  });
+
+  const onKeyDown = (e) => {
+    if (e.code === 'Space' && !els.modalBackdrop.classList.contains('hidden')) {
+      e.preventDefault();
+      stampCurrent();
+    }
+  };
+  const onTimeTick = () => updatePreview();
+
+  const cleanupKeyListener = () => {
+    window.removeEventListener('keydown', onKeyDown);
+    player.removeEventListener('timeupdate', onTimeTick);
+  };
+
+  window.addEventListener('keydown', onKeyDown);
+  player.addEventListener('timeupdate', onTimeTick);
+  els.modalCloseBtn.addEventListener('click', cleanupKeyListener, { once: true });
+
+  updatePreview();
+  openModal(t('tapSyncBtn'), [
+    counterEl,
+    currentPreview,
+    nextPreview,
+    stampBtn,
+    el('div', { style: 'display:flex;gap:8px;' }, [undoBtn, finishBtn]),
+  ]);
 }
 
 function updateTimeUI() {

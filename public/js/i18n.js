@@ -109,6 +109,11 @@ export const TRANSLATIONS = {
     lyricsModalTitle: 'បញ្ចូល / កែប្រែទំនុកច្រៀង (Lyrics)',
     lyricsModalHint: 'បិទភ្ជាប់ទំនុកច្រៀងធម្មតា ឬទម្រង់ LRC ([00:15.20] ...) ដើម្បីរត់តាមភ្លេង៖',
     saveBtn: 'រក្សាទុក',
+    tapSyncBtn: 'Sync តាមចង្វាក់ភ្លេង',
+    tapSyncStampBtn: 'ចុចពេលច្រៀងដល់ជួរនេះ (Space)',
+    tapSyncUndoBtn: 'ថយក្រោយ',
+    tapSyncBackBtn: 'កែអក្សរវិញ',
+    tapSyncDone: 'បញ្ចប់ & រក្សាទុក',
   },
   en: {
     appTitle: 'SoraSound',
@@ -220,6 +225,11 @@ export const TRANSLATIONS = {
     lyricsModalTitle: 'Add / Edit Lyrics',
     lyricsModalHint: 'Paste plain lyrics or synced LRC timestamps ([00:15.20] ...):',
     saveBtn: 'Save Lyrics',
+    tapSyncBtn: 'Sync to Beat (Tap)',
+    tapSyncStampBtn: 'Stamp Current Line (Space)',
+    tapSyncUndoBtn: 'Undo',
+    tapSyncBackBtn: 'Back to Edit',
+    tapSyncDone: 'Finish & Save',
   },
 };
 
