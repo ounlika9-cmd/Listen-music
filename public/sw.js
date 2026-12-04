@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sorasound-shell-v1';
+const CACHE_NAME = 'sorasound-shell-v2';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -52,6 +52,13 @@ self.addEventListener('fetch', (event) => {
         }
         return networkRes;
       })
-      .catch(() => caches.match(request).then((cached) => cached || caches.match('/index.html')))
+      .catch(async () => {
+        const cached = await caches.match(request);
+        if (cached) return cached;
+        if (request.mode === 'navigate') {
+          return (await caches.match('/index.html')) || caches.match('/');
+        }
+        return Response.error();
+      })
   );
 });

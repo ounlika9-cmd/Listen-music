@@ -332,6 +332,39 @@ input {
   color: #fcd34d;
 }
 
+.offline-sync-banner {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 14px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background: rgba(16, 185, 129, 0.1);
+  border: 1px solid rgba(16, 185, 129, 0.28);
+  font-size: 0.82rem;
+}
+
+.offline-sync-banner.syncing {
+  background: rgba(245, 158, 11, 0.1);
+  border-color: rgba(245, 158, 11, 0.35);
+}
+
+.offline-sync-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.offline-sync-label {
+  color: #d1fae5;
+  font-weight: 500;
+}
+
+.offline-sync-banner.syncing .offline-sync-label {
+  color: #fde68a;
+}
+
 .track-list {
   display: flex;
   flex-direction: column;

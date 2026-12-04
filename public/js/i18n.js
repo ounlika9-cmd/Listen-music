@@ -93,6 +93,10 @@ export const TRANSLATIONS = {
     passcodeInvalid: 'កូដ PIN មិនត្រឹមត្រូវទេ',
     passcodeUnlocked: 'បានដោះសោជោគជ័យ!',
     vercelConverterNotice: 'ចំណាំ៖ នៅលើ Vercel អ្នកអាចចាក់ស្ដាប់ចម្រៀងពី Supabase Cloud បាន ២៤ ម៉ោង។ ដើម្បីបំប្លែង YouTube → MP3 ថ្មី សូមបើក Server លើកុំព្យូទ័រ (start.bat) រួចបទថ្មីនឹង Upload ចូល Cloud ដោយស្វ័យប្រវត្តិ។',
+    offlineSyncing: 'កំពុងទាញយកចូល Offline ដោយស្វ័យប្រវត្តិ',
+    offlineAllReady: 'រក្សាទុក Offline រួចរាល់គ្រប់បទ',
+    offlineModeActive: 'កំពុងស្ដាប់ Offline (គ្មានអ៊ីនធឺណិត)',
+    syncNowBtn: 'ទាញយក Offline ឥឡូវ',
   },
   en: {
     appTitle: 'SoraSound',
@@ -188,6 +192,10 @@ export const TRANSLATIONS = {
     passcodeInvalid: 'Incorrect passcode',
     passcodeUnlocked: 'Unlocked!',
     vercelConverterNotice: 'Note: On Vercel, streaming all Cloud songs works 24/7. To convert new YouTube videos to MP3, run your PC server (start.bat) and new tracks sync to Supabase automatically.',
+    offlineSyncing: 'Auto-saving all songs offline',
+    offlineAllReady: 'All songs saved offline',
+    offlineModeActive: 'Offline Mode (playing from device)',
+    syncNowBtn: 'Sync Offline',
   },
 };
 

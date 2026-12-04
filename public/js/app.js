@@ -1,7 +1,11 @@
 import { createI18n } from './i18n.js';
 import {
   deleteOfflineTrack,
+  getCachedOfflineCoverUrl,
   getOfflineSummary,
+  loadLibraryCache,
+  requestPersistentStorage,
+  saveLibraryCache,
   saveTrackOffline,
 } from './offlineStore.js';
 import { BackgroundAudioEngine } from './player.js';
@@ -14,6 +18,10 @@ const state = {
   playlists: [],
   offlineIds: new Set(),
   offlineBytes: 0,
+  isSyncingOffline: false,
+  needsOfflineResync: false,
+  syncProgressDone: 0,
+  syncProgressTotal: 0,
   activeTab: 'library',
   activeFilter: 'all',
   searchQuery: '',
@@ -45,6 +53,11 @@ const els = {
   uploadBtnText: document.getElementById('upload-btn-text'),
   uploadInput: document.getElementById('audio-upload-input'),
   filterStrip: document.getElementById('filter-strip'),
+  offlineSyncBanner: document.getElementById('offline-sync-banner'),
+  offlineSyncText: document.getElementById('offline-sync-text'),
+  offlineSyncBtn: document.getElementById('offline-sync-btn'),
+  offlineSyncBar: document.getElementById('offline-sync-bar'),
+  offlineSyncFill: document.getElementById('offline-sync-fill'),
   trackList: document.getElementById('track-list'),
   libraryEmpty: document.getElementById('library-empty'),
   emptyTitle: document.getElementById('empty-title'),
@@ -184,7 +197,11 @@ function getPasscode() {
 }
 
 function getTrackCoverUrl(track) {
-  return track?.coverUrl || `/api/cover/${encodeURIComponent(track.id)}`;
+  return (
+    getCachedOfflineCoverUrl(track.id) ||
+    track?.coverUrl ||
+    `/api/cover/${encodeURIComponent(track.id)}`
+  );
 }
 
 async function apiJson(url, options = {}) {
@@ -319,6 +336,7 @@ function applyLanguage() {
   els.upNextLabel.textContent = t('upNext');
 
   renderFilters();
+  renderOfflineBanner();
   renderTracks();
   renderJobs();
   renderPhoneHealth();
@@ -337,27 +355,156 @@ function switchTab(tab) {
   }
 }
 
+function renderOfflineBanner() {
+  if (!els.offlineSyncBanner) return;
+  if (state.tracks.length === 0) {
+    els.offlineSyncBanner.classList.add('hidden');
+    return;
+  }
+
+  els.offlineSyncBanner.classList.remove('hidden');
+  const total = state.tracks.length;
+  const cachedCount = state.tracks.filter((tr) => state.offlineIds.has(tr.id)).length;
+  const isOnline = navigator.onLine !== false;
+
+  els.offlineSyncBtn.textContent = t('syncNowBtn');
+
+  if (state.isSyncingOffline) {
+    const done = state.syncProgressDone;
+    const syncTotal = Math.max(1, state.syncProgressTotal);
+    const pct = Math.round((done / syncTotal) * 100);
+    els.offlineSyncBanner.classList.add('syncing');
+    els.offlineSyncText.textContent = `${t('offlineSyncing')}: ${cachedCount}/${total} (${pct}%)`;
+    els.offlineSyncBar.classList.remove('hidden');
+    els.offlineSyncFill.style.width = `${Math.max(4, pct)}%`;
+    els.offlineSyncBtn.classList.add('hidden');
+    return;
+  }
+
+  els.offlineSyncBanner.classList.remove('syncing');
+  els.offlineSyncBar.classList.add('hidden');
+
+  if (!isOnline) {
+    els.offlineSyncText.textContent = `${t('offlineModeActive')} · ${cachedCount}/${total} ${t('tracksCount')} (${formatBytes(state.offlineBytes)})`;
+    els.offlineSyncBtn.classList.add('hidden');
+    return;
+  }
+
+  if (cachedCount >= total) {
+    els.offlineSyncText.textContent = `${t('offlineAllReady')} (${total} ${t('tracksCount')} · ${formatBytes(state.offlineBytes)})`;
+    els.offlineSyncBtn.classList.add('hidden');
+  } else {
+    els.offlineSyncBanner.classList.add('syncing');
+    els.offlineSyncText.textContent = `${t('offlineSyncing')}: ${cachedCount}/${total}`;
+    els.offlineSyncBtn.classList.remove('hidden');
+  }
+}
+
 async function refreshLibrary() {
+  let fetchedOnline = false;
   try {
     const data = await apiJson('/api/tracks');
     state.tracks = data.tracks || [];
     state.playlists = data.playlists || [];
+    saveLibraryCache(state.tracks, state.playlists);
+    fetchedOnline = true;
   } catch {
-    // Keep existing tracks if offline
+    if (state.tracks.length === 0) {
+      const cached = loadLibraryCache();
+      state.tracks = cached.tracks;
+      state.playlists = cached.playlists;
+    }
   }
+
   await refreshOfflineSummary();
+
+  if (fetchedOnline) {
+    const serverIds = new Set(state.tracks.map((tr) => tr.id));
+    for (const oldId of state.offlineIds) {
+      if (!serverIds.has(oldId)) {
+        await deleteOfflineTrack(oldId).catch(() => {});
+      }
+    }
+    await refreshOfflineSummary();
+  }
+
   renderFilters();
+  renderOfflineBanner();
   renderTracks();
+
+  if (fetchedOnline && navigator.onLine !== false) {
+    syncAllTracksOffline();
+  }
 }
 
 async function refreshOfflineSummary() {
   try {
-    const { ids, totalBytes } = await getOfflineSummary();
+    const { ids, totalBytes, tracksMeta } = await getOfflineSummary();
     state.offlineIds = ids;
     state.offlineBytes = totalBytes;
+    if (state.tracks.length === 0 && tracksMeta.length > 0) {
+      state.tracks = tracksMeta;
+    }
   } catch {
     state.offlineIds = new Set();
     state.offlineBytes = 0;
+  }
+}
+
+async function syncAllTracksOffline() {
+  if (state.isSyncingOffline) {
+    state.needsOfflineResync = true;
+    return;
+  }
+  const missing = state.tracks.filter((tr) => !state.offlineIds.has(tr.id));
+  if (missing.length === 0) {
+    renderOfflineBanner();
+    return;
+  }
+
+  state.isSyncingOffline = true;
+  state.needsOfflineResync = false;
+  state.syncProgressDone = 0;
+  state.syncProgressTotal = missing.length;
+  renderOfflineBanner();
+
+  const concurrency = 2;
+  let cursor = 0;
+
+  const worker = async () => {
+    while (cursor < missing.length) {
+      if (navigator.onLine === false) break;
+      const track = missing[cursor];
+      cursor += 1;
+      try {
+        await saveTrackOffline(track);
+        state.offlineIds.add(track.id);
+      } catch {
+        // Retry on next sync / online event
+      } finally {
+        state.syncProgressDone += 1;
+        await refreshOfflineSummary();
+        renderOfflineBanner();
+        renderFilters();
+        renderTracks();
+      }
+    }
+  };
+
+  await Promise.all(
+    Array.from({ length: Math.min(concurrency, missing.length) }, () => worker())
+  );
+
+  state.isSyncingOffline = false;
+  await refreshOfflineSummary();
+  renderOfflineBanner();
+  renderFilters();
+  renderTracks();
+  renderPhoneHealth();
+  updateNowPlayingUI();
+
+  if (state.needsOfflineResync && navigator.onLine !== false) {
+    syncAllTracksOffline();
   }
 }
 
@@ -1082,6 +1229,17 @@ function bindEvents() {
     btn.addEventListener('click', () => switchTab(btn.dataset.tab));
   }
 
+  els.offlineSyncBtn.addEventListener('click', () => syncAllTracksOffline());
+
+  window.addEventListener('online', () => {
+    renderOfflineBanner();
+    refreshLibrary();
+    refreshHealth();
+  });
+  window.addEventListener('offline', () => {
+    renderOfflineBanner();
+  });
+
   els.emptyGoConvert.addEventListener('click', () => switchTab('convert'));
 
   els.librarySearch.addEventListener('input', (e) => {
@@ -1245,6 +1403,12 @@ function bindEvents() {
 
 async function init() {
   bindEvents();
+  requestPersistentStorage();
+  const cached = loadLibraryCache();
+  if (cached.tracks.length > 0) {
+    state.tracks = cached.tracks;
+    state.playlists = cached.playlists;
+  }
   applyLanguage();
   await refreshLibrary();
   await refreshHealth();
