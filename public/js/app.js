@@ -129,6 +129,7 @@ const els = {
   repeatOneDot: document.getElementById('repeat-one-dot'),
   speedLabel: document.getElementById('speed-label'),
   speedChips: document.querySelectorAll('.speed-pills .chip'),
+  karaokeBtn: document.getElementById('karaoke-btn'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
   lyricsFetchBtn: document.getElementById('lyrics-fetch-btn'),
   lyricsEditBtn: document.getElementById('lyrics-edit-btn'),
@@ -320,6 +321,9 @@ function applyLanguage() {
   els.sheetMediaSessionBadge.textContent =
     'mediaSession' in navigator ? t('mediaSessionActive') : t('mediaSessionUnsupported');
   els.speedLabel.textContent = t('speedLabel');
+  if (els.karaokeBtn) {
+    els.karaokeBtn.textContent = t('karaokeBtn');
+  }
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
   els.lyricsEditBtn.textContent = t('lyricsEditBtn');
@@ -1416,6 +1420,7 @@ function updateTransportSettingsUI() {
   for (const chip of els.speedChips) {
     chip.classList.toggle('active', Number(chip.dataset.rate) === player.playbackRate);
   }
+  els.karaokeBtn?.classList.toggle('active', player.karaokeEnabled);
 
   const sleepText = player.getSleepRemainingText();
   els.sleepBadge.classList.toggle('hidden', !sleepText);
@@ -1585,6 +1590,14 @@ function bindEvents() {
   });
   els.lyricsFetchBtn.addEventListener('click', handleFetchLyrics);
   els.lyricsEditBtn.addEventListener('click', openLyricsEditor);
+  els.karaokeBtn?.addEventListener('click', async () => {
+    try {
+      const enabled = await player.toggleKaraoke();
+      showToast(enabled ? t('karaokeOnToast') : t('karaokeOffToast'));
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
 
   els.seekSlider.addEventListener('input', () => {
     state.isSeeking = true;

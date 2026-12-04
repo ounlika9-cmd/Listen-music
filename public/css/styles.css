@@ -1235,6 +1235,20 @@ input {
   justify-content: center;
 }
 
+.sheet-extras {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.karaoke-btn.active {
+  background: rgba(16, 185, 129, 0.2);
+  border-color: rgba(16, 185, 129, 0.55);
+  color: #6ee7b7;
+}
+
 .speed-pills {
   display: flex;
   align-items: center;

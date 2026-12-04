@@ -4,25 +4,40 @@ import { normalizeArtistKey } from './queueHelpers.js';
 export class BackgroundAudioEngine extends EventTarget {
   constructor() {
     super();
-    this.audio = new Audio();
-    this.audio.preload = 'auto';
-    this.audio.playsInline = true;
+    this.mainAudio = new Audio();
+    this.mainAudio.preload = 'auto';
+    this.mainAudio.playsInline = true;
+
+    this.karaokeAudio = new Audio();
+    this.karaokeAudio.preload = 'auto';
+    this.karaokeAudio.playsInline = true;
+    this.karaokeAudio.crossOrigin = 'anonymous';
+
+    this.karaokeEnabled = false;
+    this.karaokeCtx = null;
+    this.karaokeSource = null;
 
     this.queue = [];
     this.currentIndex = -1;
     this.shuffle = localStorage.getItem('sorasound_shuffle') === 'true';
     this.repeat = localStorage.getItem('sorasound_repeat') || 'all'; // 'off' | 'all' | 'one'
     this.playbackRate = Number(localStorage.getItem('sorasound_rate')) || 1;
-    this.audio.playbackRate = this.playbackRate;
+    this.mainAudio.playbackRate = this.playbackRate;
+    this.karaokeAudio.playbackRate = this.playbackRate;
 
     this.activeObjectUrls = [];
     this.sleepTimerMode = null; // null | 'track_end' | 'countdown'
     this.sleepEndsAt = null;
     this.sleepTimeoutId = null;
 
-    this.#bindAudioEvents();
+    this.#bindAudioEvents(this.mainAudio);
+    this.#bindAudioEvents(this.karaokeAudio);
     this.#bindMediaSessionHandlers();
     this.#bindVisibilitySync();
+  }
+
+  get audio() {
+    return this.karaokeEnabled ? this.karaokeAudio : this.mainAudio;
   }
 
   get currentTrack() {
@@ -78,10 +93,13 @@ export class BackgroundAudioEngine extends EventTarget {
     this.currentIndex = index;
     const track = this.queue[index];
 
+    this.mainAudio.pause();
+    this.karaokeAudio.pause();
     this.#revokeObjectUrls();
 
     let src = track.audioUrl || `/api/stream/${encodeURIComponent(track.id)}`;
-    let artworkUrl = track.coverUrl || `${window.location.origin}/api/cover/${encodeURIComponent(track.id)}`;
+    let artworkUrl =
+      track.coverUrl || `${window.location.origin}/api/cover/${encodeURIComponent(track.id)}`;
 
     try {
       const offline = await getOfflineTrack(track.id);
@@ -99,13 +117,18 @@ export class BackgroundAudioEngine extends EventTarget {
       // Fall back to streaming URL when IndexedDB is unavailable
     }
 
-    this.audio.src = src;
-    this.audio.playbackRate = this.playbackRate;
+    if (this.karaokeEnabled) {
+      await this.#ensureKaraokeGraph();
+    }
+
+    const activeEl = this.audio;
+    activeEl.src = src;
+    activeEl.playbackRate = this.playbackRate;
     this.#updateMediaMetadata(track, artworkUrl);
     this.#emit('trackchange', { track, index });
 
     try {
-      await this.audio.play();
+      await activeEl.play();
       this.#setMediaPlaybackState('playing');
       this.#syncPositionState();
       this.#emit('playcount', { track });
@@ -114,12 +137,53 @@ export class BackgroundAudioEngine extends EventTarget {
     }
   }
 
+  async toggleKaraoke() {
+    const fromEl = this.audio;
+    const nextEnabled = !this.karaokeEnabled;
+    const pos = Number.isFinite(fromEl.currentTime) ? fromEl.currentTime : 0;
+    const wasPlaying = !fromEl.paused && !fromEl.ended;
+    const currentSrc = fromEl.src;
+
+    if (nextEnabled) {
+      await this.#ensureKaraokeGraph();
+    }
+
+    fromEl.pause();
+    this.karaokeEnabled = nextEnabled;
+    const toEl = this.audio;
+
+    if (currentSrc) {
+      if (toEl.src !== currentSrc) {
+        toEl.src = currentSrc;
+        await waitForMetadata(toEl);
+      }
+      toEl.currentTime = pos;
+      toEl.playbackRate = this.playbackRate;
+      if (wasPlaying) {
+        try {
+          await toEl.play();
+        } catch (err) {
+          this.#emit('error', { message: err?.message || 'Could not switch audio mode' });
+        }
+      }
+    }
+
+    this.#syncPositionState();
+    this.#emit('settingschange');
+    this.#emit('statechange');
+    return this.karaokeEnabled;
+  }
+
   async togglePlay() {
     if (!this.currentTrack) {
       if (this.queue.length > 0) {
         await this.playAt(0);
       }
       return;
+    }
+
+    if (this.karaokeEnabled && this.karaokeCtx?.state === 'suspended') {
+      await this.karaokeCtx.resume().catch(() => {});
     }
 
     if (this.audio.paused) {
@@ -215,7 +279,8 @@ export class BackgroundAudioEngine extends EventTarget {
 
   setPlaybackRate(rate) {
     this.playbackRate = rate;
-    this.audio.playbackRate = rate;
+    this.mainAudio.playbackRate = rate;
+    this.karaokeAudio.playbackRate = rate;
     localStorage.setItem('sorasound_rate', String(rate));
     this.#syncPositionState();
     this.#emit('settingschange');
@@ -286,7 +351,9 @@ export class BackgroundAudioEngine extends EventTarget {
     if (idx !== -1) {
       this.queue[idx] = updatedTrack;
       if (idx === this.currentIndex) {
-        const coverUrl = updatedTrack.coverUrl || `${window.location.origin}/api/cover/${encodeURIComponent(updatedTrack.id)}`;
+        const coverUrl =
+          updatedTrack.coverUrl ||
+          `${window.location.origin}/api/cover/${encodeURIComponent(updatedTrack.id)}`;
         this.#updateMediaMetadata(updatedTrack, coverUrl);
       }
       this.#emit('queuechange');
@@ -299,9 +366,12 @@ export class BackgroundAudioEngine extends EventTarget {
     const wasCurrent = idx === this.currentIndex;
     this.queue.splice(idx, 1);
     if (wasCurrent) {
-      this.audio.pause();
-      this.audio.removeAttribute('src');
-      this.audio.load();
+      this.mainAudio.pause();
+      this.mainAudio.removeAttribute('src');
+      this.mainAudio.load();
+      this.karaokeAudio.pause();
+      this.karaokeAudio.removeAttribute('src');
+      this.karaokeAudio.load();
       this.currentIndex = -1;
       this.#setMediaPlaybackState('none');
       this.#emit('trackchange', { track: null, index: -1 });
@@ -311,33 +381,91 @@ export class BackgroundAudioEngine extends EventTarget {
     this.#emit('queuechange');
   }
 
-  #bindAudioEvents() {
-    this.audio.addEventListener('play', () => {
+  async #ensureKaraokeGraph() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) {
+      throw new Error('Web Audio API is not supported in this browser');
+    }
+    if (!this.karaokeCtx) {
+      this.karaokeCtx = new AudioCtx();
+      this.karaokeSource = this.karaokeCtx.createMediaElementSource(this.karaokeAudio);
+
+      // Center-channel vocal cancellation (L - R) above 150 Hz
+      const splitter = this.karaokeCtx.createChannelSplitter(2);
+      const invertRight = this.karaokeCtx.createGain();
+      invertRight.gain.value = -1;
+
+      const cancelBus = this.karaokeCtx.createGain();
+      cancelBus.gain.value = 0.95;
+
+      const highPass = this.karaokeCtx.createBiquadFilter();
+      highPass.type = 'highpass';
+      highPass.frequency.value = 150;
+
+      // Preserve centered low-end kick & bass (< 150 Hz) so rhythm stays punchy
+      const lowPass = this.karaokeCtx.createBiquadFilter();
+      lowPass.type = 'lowpass';
+      lowPass.frequency.value = 150;
+      lowPass.Q.value = 0.7;
+
+      const bassGain = this.karaokeCtx.createGain();
+      bassGain.gain.value = 0.75;
+
+      const masterGain = this.karaokeCtx.createGain();
+      masterGain.gain.value = 1.0;
+
+      this.karaokeSource.connect(splitter);
+      splitter.connect(cancelBus, 0);
+      splitter.connect(invertRight, 1);
+      invertRight.connect(cancelBus);
+      cancelBus.connect(highPass);
+      highPass.connect(masterGain);
+
+      this.karaokeSource.connect(lowPass);
+      lowPass.connect(bassGain);
+      bassGain.connect(masterGain);
+
+      masterGain.connect(this.karaokeCtx.destination);
+    }
+
+    if (this.karaokeCtx.state === 'suspended') {
+      await this.karaokeCtx.resume();
+    }
+  }
+
+  #bindAudioEvents(el) {
+    el.addEventListener('play', () => {
+      if (el !== this.audio) return;
       this.#setMediaPlaybackState('playing');
       this.#syncPositionState();
       this.#emit('statechange');
     });
 
-    this.audio.addEventListener('pause', () => {
+    el.addEventListener('pause', () => {
+      if (el !== this.audio) return;
       this.#setMediaPlaybackState('paused');
       this.#syncPositionState();
       this.#emit('statechange');
     });
 
-    this.audio.addEventListener('loadedmetadata', () => {
+    el.addEventListener('loadedmetadata', () => {
+      if (el !== this.audio) return;
       this.#syncPositionState();
       this.#emit('timeupdate');
     });
 
-    this.audio.addEventListener('timeupdate', () => {
+    el.addEventListener('timeupdate', () => {
+      if (el !== this.audio) return;
       this.#emit('timeupdate');
     });
 
-    this.audio.addEventListener('ended', () => {
+    el.addEventListener('ended', () => {
+      if (el !== this.audio) return;
       this.next(true);
     });
 
-    this.audio.addEventListener('error', () => {
+    el.addEventListener('error', () => {
+      if (el !== this.audio) return;
       this.#emit('error', { message: 'Audio stream error' });
     });
   }
@@ -442,4 +570,22 @@ export class BackgroundAudioEngine extends EventTarget {
   #emit(type, detail = {}) {
     this.dispatchEvent(new CustomEvent(type, { detail }));
   }
+}
+
+function waitForMetadata(audioEl) {
+  if (audioEl.readyState >= 1) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(cleanup, 3000);
+    function cleanup() {
+      clearTimeout(timer);
+      audioEl.removeEventListener('loadedmetadata', onReady);
+      audioEl.removeEventListener('error', onReady);
+      resolve();
+    }
+    function onReady() {
+      cleanup();
+    }
+    audioEl.addEventListener('loadedmetadata', onReady, { once: true });
+    audioEl.addEventListener('error', onReady, { once: true });
+  });
 }

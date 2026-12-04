@@ -114,6 +114,9 @@ export const TRANSLATIONS = {
     tapSyncUndoBtn: 'ថយក្រោយ',
     tapSyncBackBtn: 'កែអក្សរវិញ',
     tapSyncDone: 'បញ្ចប់ & រក្សាទុក',
+    karaokeBtn: '🎤 ខារ៉ាអូខេ (បិទសំឡេង)',
+    karaokeOnToast: 'បើកខារ៉ាអូខេ៖ កាត់សំឡេងច្រៀងទុកភ្លេង',
+    karaokeOffToast: 'បិទខារ៉ាអូខេ៖ ត្រឡប់ទៅសំឡេងដើម',
   },
   en: {
     appTitle: 'SoraSound',
@@ -230,6 +233,9 @@ export const TRANSLATIONS = {
     tapSyncUndoBtn: 'Undo',
     tapSyncBackBtn: 'Back to Edit',
     tapSyncDone: 'Finish & Save',
+    karaokeBtn: '🎤 Karaoke (Vocal Off)',
+    karaokeOnToast: 'Karaoke ON: Reducing center vocals',
+    karaokeOffToast: 'Karaoke OFF: Original audio restored',
   },
 };
 
