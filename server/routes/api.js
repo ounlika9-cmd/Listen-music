@@ -1,10 +1,20 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import fsPromises from 'node:fs/promises';
 import path from 'node:path';
 import express from 'express';
 import multer from 'multer';
 import QRCode from 'qrcode';
-import { AUDIO_DIR, COVERS_DIR, PORT, PUBLIC_DIR, ensureStorageDirs, getLanUrls } from '../config.js';
+import {
+  AUDIO_DIR,
+  COVERS_DIR,
+  IS_VERCEL,
+  PORT,
+  PUBLIC_DIR,
+  ensureStorageDirs,
+  getAppPasscode,
+  getLanUrls,
+} from '../config.js';
 import { jobManager } from '../jobManager.js';
 import {
   addTrack,
@@ -16,6 +26,12 @@ import {
   updatePlaylist,
   updateTrack,
 } from '../libraryStore.js';
+import {
+  canWriteSupabase,
+  getPublicStorageUrl,
+  isSupabaseConfigured,
+  uploadToSupabaseStorage,
+} from '../supabaseClient.js';
 import {
   checkToolStatus,
   fetchVideoInfo,
@@ -62,12 +78,60 @@ const upload = multer({
   },
 });
 
+function timingSafeMatch(input, expected) {
+  if (!expected) return true;
+  if (typeof input !== 'string' || !input) return false;
+  const h1 = crypto.createHash('sha256').update(input).digest();
+  const h2 = crypto.createHash('sha256').update(expected).digest();
+  return crypto.timingSafeEqual(h1, h2);
+}
+
+function isWriteAuthorized(req) {
+  const expected = getAppPasscode();
+  if (!expected) return true;
+  const candidate = req.get('x-app-passcode') || '';
+  return timingSafeMatch(candidate, expected);
+}
+
+function requireWritePasscode(req, res, next) {
+  if (isWriteAuthorized(req)) {
+    next();
+    return;
+  }
+  res.status(401).json({
+    code: 'PASSCODE_REQUIRED',
+    error: 'Passcode required to modify library.',
+  });
+}
+
 export function createApiRouter() {
   const router = express.Router();
 
+  router.get('/auth/status', (req, res) => {
+    const passcodeRequired = Boolean(getAppPasscode());
+    res.json({
+      passcodeRequired,
+      unlocked: !passcodeRequired || isWriteAuthorized(req),
+    });
+  });
+
+  router.post('/auth/verify', (req, res) => {
+    const expected = getAppPasscode();
+    if (!expected) {
+      res.json({ ok: true, passcodeRequired: false });
+      return;
+    }
+    const candidate = String(req.body?.passcode || '');
+    if (!timingSafeMatch(candidate, expected)) {
+      res.status(401).json({ ok: false, error: 'Incorrect passcode' });
+      return;
+    }
+    res.json({ ok: true, passcodeRequired: true });
+  });
+
   router.get('/health', async (_req, res) => {
     const tools = await checkToolStatus();
-    const lanUrls = getLanUrls(PORT);
+    const lanUrls = IS_VERCEL ? [] : getLanUrls(PORT);
     let qrDataUrl = null;
     if (lanUrls[0]) {
       qrDataUrl = await QRCode.toDataURL(lanUrls[0], {
@@ -80,6 +144,14 @@ export function createApiRouter() {
     res.json({
       ok: true,
       port: PORT,
+      vercel: IS_VERCEL,
+      converterSupported: !IS_VERCEL && tools.ytdlp.available && tools.ffmpeg.available,
+      passcodeRequired: Boolean(getAppPasscode()),
+      cloud: {
+        enabled: isSupabaseConfigured(),
+        writable: canWriteSupabase(),
+        provider: isSupabaseConfigured() ? 'supabase' : 'local',
+      },
       tools,
       lanUrls,
       qrDataUrl,
@@ -95,48 +167,83 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/tracks/upload', upload.array('files', 15), async (req, res, next) => {
-    try {
-      const files = Array.isArray(req.files) ? req.files : [];
-      if (files.length === 0) {
-        res.status(400).json({ error: 'No audio files provided' });
-        return;
+  router.post(
+    '/tracks/upload',
+    requireWritePasscode,
+    upload.array('files', 15),
+    async (req, res, next) => {
+      try {
+        const files = Array.isArray(req.files) ? req.files : [];
+        if (files.length === 0) {
+          res.status(400).json({ error: 'No audio files provided' });
+          return;
+        }
+
+        const cloudMode = isSupabaseConfigured();
+        const addedTracks = [];
+        for (const file of files) {
+          const trackId = path.parse(file.filename).name;
+          const ext = path.extname(file.filename).toLowerCase() || '.mp3';
+          const rawBase = path.parse(file.originalname || 'Uploaded Audio').name;
+          const cleanTitle = decodeOriginalName(rawBase).trim() || 'Uploaded Track';
+          const duration = await probeAudioDuration(file.path);
+
+          let audioPath = null;
+          let storedFileName = file.filename;
+
+          if (cloudMode) {
+            const contentType = MIME_BY_EXT[ext] || 'audio/mpeg';
+            audioPath = await uploadToSupabaseStorage(`audio/${file.filename}`, file.path, contentType);
+            storedFileName = null;
+            await fsPromises.unlink(file.path).catch(() => {});
+          }
+
+          const track = await addTrack({
+            id: trackId,
+            title: cleanTitle,
+            artist: (req.body?.artist && String(req.body.artist).trim()) || 'Local Audio',
+            album: 'Local Library',
+            duration,
+            bitrate: 0,
+            sizeBytes: file.size,
+            audioPath,
+            coverPath: null,
+            fileName: storedFileName,
+            coverFile: null,
+            sourceUrl: null,
+            videoId: null,
+            favorite: false,
+            playCount: 0,
+            createdAt: new Date().toISOString(),
+          });
+          addedTracks.push(track);
+        }
+
+        res.status(201).json({ tracks: addedTracks });
+      } catch (err) {
+        next(err);
       }
-
-      const addedTracks = [];
-      for (const file of files) {
-        const trackId = path.parse(file.filename).name;
-        const rawBase = path.parse(file.originalname || 'Uploaded Audio').name;
-        const cleanTitle = decodeOriginalName(rawBase).trim() || 'Uploaded Track';
-        const duration = await probeAudioDuration(file.path);
-
-        const track = await addTrack({
-          id: trackId,
-          title: cleanTitle,
-          artist: (req.body?.artist && String(req.body.artist).trim()) || 'Local Audio',
-          album: 'Local Library',
-          duration,
-          bitrate: 0,
-          sizeBytes: file.size,
-          fileName: file.filename,
-          coverFile: null,
-          sourceUrl: null,
-          videoId: null,
-          favorite: false,
-          playCount: 0,
-          createdAt: new Date().toISOString(),
-        });
-        addedTracks.push(track);
-      }
-
-      res.status(201).json({ tracks: addedTracks });
-    } catch (err) {
-      next(err);
     }
-  });
+  );
 
   router.patch('/tracks/:id', async (req, res, next) => {
     try {
+      const bodyKeys = Object.keys(req.body || {});
+      const isPlayCountOnly =
+        bodyKeys.length > 0 && bodyKeys.every((k) => k === 'incrementPlayCount');
+      if (!isPlayCountOnly && !isWriteAuthorized(req)) {
+        res.status(401).json({
+          code: 'PASSCODE_REQUIRED',
+          error: 'Passcode required to edit track.',
+        });
+        return;
+      }
+
+      if (isPlayCountOnly && isSupabaseConfigured() && !canWriteSupabase()) {
+        res.json({ skipped: true });
+        return;
+      }
+
       const updated = await updateTrack(req.params.id, {
         title: req.body?.title,
         artist: req.body?.artist,
@@ -153,7 +260,7 @@ export function createApiRouter() {
     }
   });
 
-  router.delete('/tracks/:id', async (req, res, next) => {
+  router.delete('/tracks/:id', requireWritePasscode, async (req, res, next) => {
     try {
       const deleted = await deleteTrack(req.params.id);
       if (!deleted) {
@@ -169,8 +276,24 @@ export function createApiRouter() {
   router.get('/stream/:id', async (req, res, next) => {
     try {
       const track = await getTrackById(req.params.id);
-      if (!track || !track.fileName) {
+      if (!track) {
         res.status(404).json({ error: 'Track not found' });
+        return;
+      }
+
+      if (track.audioPath) {
+        const ext = path.extname(track.audioPath).toLowerCase() || '.mp3';
+        const downloadName =
+          req.query.download === '1' ? `${track.title || 'track'}${ext}` : undefined;
+        const publicUrl = getPublicStorageUrl(track.audioPath, { downloadFileName: downloadName });
+        if (publicUrl) {
+          res.redirect(302, publicUrl);
+          return;
+        }
+      }
+
+      if (!track.fileName) {
+        res.status(404).json({ error: 'Audio file missing' });
         return;
       }
 
@@ -186,7 +309,8 @@ export function createApiRouter() {
       res.setHeader('Accept-Ranges', 'bytes');
 
       if (req.query.download === '1') {
-        const safeAscii = track.title.replace(/[^\x20-\x7E]/g, '_').replace(/["\\/:*?<>|]/g, '_') || 'track';
+        const safeAscii =
+          track.title.replace(/[^\x20-\x7E]/g, '_').replace(/["\\/:*?<>|]/g, '_') || 'track';
         const utf8Name = encodeURIComponent(`${track.title}${ext}`);
         res.setHeader(
           'Content-Disposition',
@@ -203,6 +327,14 @@ export function createApiRouter() {
   router.get('/cover/:id', async (req, res, next) => {
     try {
       const track = await getTrackById(req.params.id);
+      if (track?.coverPath) {
+        const publicUrl = getPublicStorageUrl(track.coverPath);
+        if (publicUrl) {
+          res.redirect(302, publicUrl);
+          return;
+        }
+      }
+
       if (track?.coverFile) {
         const coverPath = path.join(COVERS_DIR, path.basename(track.coverFile));
         if (fs.existsSync(coverPath)) {
@@ -226,6 +358,13 @@ export function createApiRouter() {
   });
 
   router.post('/youtube/info', async (req, res) => {
+    if (IS_VERCEL) {
+      res.status(501).json({
+        error: 'YouTube converter is disabled in Vercel serverless mode. Run on PC or Docker.',
+      });
+      return;
+    }
+
     const url = req.body?.url;
     if (!normalizeYouTubeUrl(url)) {
       res.status(400).json({ error: 'Please provide a valid YouTube video URL.' });
@@ -241,6 +380,13 @@ export function createApiRouter() {
   });
 
   router.get('/youtube/search', async (req, res) => {
+    if (IS_VERCEL) {
+      res.status(501).json({
+        error: 'YouTube search is disabled in Vercel serverless mode. Run on PC or Docker.',
+      });
+      return;
+    }
+
     const q = String(req.query.q || '').trim();
     if (!q) {
       res.json({ results: [] });
@@ -254,7 +400,14 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/youtube/convert', (req, res) => {
+  router.post('/youtube/convert', requireWritePasscode, (req, res) => {
+    if (IS_VERCEL) {
+      res.status(501).json({
+        error: 'YouTube converter requires the local PC or Docker server (yt-dlp + FFmpeg).',
+      });
+      return;
+    }
+
     const { url, title, artist, bitrate } = req.body || {};
     const normalized = normalizeYouTubeUrl(url);
     if (!normalized) {
@@ -280,7 +433,7 @@ export function createApiRouter() {
     res.json({ job });
   });
 
-  router.post('/youtube/jobs/:jobId/cancel', (req, res) => {
+  router.post('/youtube/jobs/:jobId/cancel', requireWritePasscode, (req, res) => {
     const cancelled = jobManager.cancelJob(req.params.jobId);
     res.json({ cancelled });
   });
@@ -321,7 +474,7 @@ export function createApiRouter() {
     });
   });
 
-  router.post('/playlists', async (req, res, next) => {
+  router.post('/playlists', requireWritePasscode, async (req, res, next) => {
     try {
       const name = String(req.body?.name || '').trim();
       if (!name) {
@@ -335,7 +488,7 @@ export function createApiRouter() {
     }
   });
 
-  router.patch('/playlists/:id', async (req, res, next) => {
+  router.patch('/playlists/:id', requireWritePasscode, async (req, res, next) => {
     try {
       const playlist = await updatePlaylist(req.params.id, {
         name: req.body?.name,
@@ -352,7 +505,7 @@ export function createApiRouter() {
     }
   });
 
-  router.delete('/playlists/:id', async (req, res, next) => {
+  router.delete('/playlists/:id', requireWritePasscode, async (req, res, next) => {
     try {
       const ok = await deletePlaylist(req.params.id);
       if (!ok) {

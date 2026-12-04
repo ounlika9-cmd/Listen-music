@@ -2,6 +2,13 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { AUDIO_DIR, COVERS_DIR, LIBRARY_PATH, ensureStorageDirs } from './config.js';
+import {
+  getPublicStorageUrl,
+  getSupabaseAdminClient,
+  getSupabaseReadClient,
+  isSupabaseConfigured,
+  removeFromSupabaseStorage,
+} from './supabaseClient.js';
 
 const DEFAULT_LIBRARY = {
   tracks: [],
@@ -16,13 +23,82 @@ async function withLock(fn) {
   return next;
 }
 
+function mapLocalTrack(track) {
+  return {
+    ...track,
+    audioUrl: `/api/stream/${encodeURIComponent(track.id)}`,
+    coverUrl: `/api/cover/${encodeURIComponent(track.id)}`,
+  };
+}
+
+function mapDbTrack(row) {
+  return {
+    id: row.id,
+    title: row.title,
+    artist: row.artist,
+    album: row.album,
+    duration: Number(row.duration) || 0,
+    bitrate: Number(row.bitrate) || 0,
+    sizeBytes: Number(row.size_bytes) || 0,
+    audioPath: row.audio_path || null,
+    coverPath: row.cover_path || null,
+    fileName: row.file_name || null,
+    coverFile: row.cover_file || null,
+    sourceUrl: row.source_url || null,
+    videoId: row.video_id || null,
+    favorite: Boolean(row.favorite),
+    playCount: Number(row.play_count) || 0,
+    createdAt: row.created_at,
+    audioUrl: row.audio_path
+      ? getPublicStorageUrl(row.audio_path)
+      : `/api/stream/${encodeURIComponent(row.id)}`,
+    coverUrl: row.cover_path
+      ? getPublicStorageUrl(row.cover_path)
+      : `/api/cover/${encodeURIComponent(row.id)}`,
+  };
+}
+
 export async function readLibrary() {
+  if (isSupabaseConfigured()) {
+    const client = getSupabaseReadClient();
+    const [tracksRes, playlistsRes, linksRes] = await Promise.all([
+      client.from('tracks').select('*').order('created_at', { ascending: false }),
+      client.from('playlists').select('*').order('created_at', { ascending: true }),
+      client
+        .from('playlist_tracks')
+        .select('playlist_id, track_id, position, added_at')
+        .order('position', { ascending: true })
+        .order('added_at', { ascending: true }),
+    ]);
+
+    if (tracksRes.error) throw new Error(tracksRes.error.message);
+    if (playlistsRes.error) throw new Error(playlistsRes.error.message);
+    if (linksRes.error) throw new Error(linksRes.error.message);
+
+    const trackIdsByPlaylist = new Map();
+    for (const link of linksRes.data || []) {
+      const list = trackIdsByPlaylist.get(link.playlist_id) || [];
+      list.push(link.track_id);
+      trackIdsByPlaylist.set(link.playlist_id, list);
+    }
+
+    return {
+      tracks: (tracksRes.data || []).map(mapDbTrack),
+      playlists: (playlistsRes.data || []).map((pl) => ({
+        id: pl.id,
+        name: pl.name,
+        trackIds: trackIdsByPlaylist.get(pl.id) || [],
+        createdAt: pl.created_at,
+      })),
+    };
+  }
+
   ensureStorageDirs();
   try {
     const raw = await fs.readFile(LIBRARY_PATH, 'utf8');
     const parsed = JSON.parse(raw);
     return {
-      tracks: Array.isArray(parsed.tracks) ? parsed.tracks : [],
+      tracks: (Array.isArray(parsed.tracks) ? parsed.tracks : []).map(mapLocalTrack),
       playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
     };
   } catch (err) {
@@ -42,26 +118,102 @@ async function writeLibraryRaw(data) {
 }
 
 export async function addTrack(track) {
+  if (isSupabaseConfigured()) {
+    const admin = getSupabaseAdminClient();
+    const row = {
+      id: track.id || crypto.randomUUID(),
+      title: track.title,
+      artist: track.artist || 'Unknown',
+      album: track.album || 'YouTube MP3',
+      duration: Math.round(Number(track.duration) || 0),
+      bitrate: Math.round(Number(track.bitrate) || 0),
+      size_bytes: Number(track.sizeBytes) || 0,
+      audio_path: track.audioPath || null,
+      cover_path: track.coverPath || null,
+      file_name: track.fileName || null,
+      cover_file: track.coverFile || null,
+      source_url: track.sourceUrl || null,
+      video_id: track.videoId || null,
+      favorite: Boolean(track.favorite),
+      play_count: Number(track.playCount) || 0,
+      created_at: track.createdAt || new Date().toISOString(),
+    };
+
+    const { data, error } = await admin.from('tracks').upsert(row).select('*').single();
+    if (error) throw new Error(error.message);
+    return mapDbTrack(data);
+  }
+
   return withLock(async () => {
     const lib = await readLibrary();
-    lib.tracks.unshift(track);
+    const clean = { ...track };
+    delete clean.audioUrl;
+    delete clean.coverUrl;
+    lib.tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
+    lib.tracks.unshift(clean);
     await writeLibraryRaw(lib);
-    return track;
+    return mapLocalTrack(clean);
   });
 }
 
 export async function getTrackById(id) {
+  if (isSupabaseConfigured()) {
+    const client = getSupabaseReadClient();
+    const { data, error } = await client.from('tracks').select('*').eq('id', id).maybeSingle();
+    if (error) throw new Error(error.message);
+    return data ? mapDbTrack(data) : null;
+  }
+
   const lib = await readLibrary();
   return lib.tracks.find((t) => t.id === id) || null;
 }
 
 export async function updateTrack(id, patch) {
+  if (isSupabaseConfigured()) {
+    const admin = getSupabaseAdminClient();
+    const { data: current, error: readErr } = await admin
+      .from('tracks')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!current) return null;
+
+    const updates = {};
+    if (typeof patch.title === 'string' && patch.title.trim()) {
+      updates.title = patch.title.trim();
+    }
+    if (typeof patch.artist === 'string' && patch.artist.trim()) {
+      updates.artist = patch.artist.trim();
+    }
+    if (typeof patch.favorite === 'boolean') {
+      updates.favorite = patch.favorite;
+    }
+    if (patch.incrementPlayCount) {
+      updates.play_count = (Number(current.play_count) || 0) + 1;
+    }
+
+    if (Object.keys(updates).length === 0) {
+      return mapDbTrack(current);
+    }
+
+    const { data, error } = await admin
+      .from('tracks')
+      .update(updates)
+      .eq('id', id)
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message);
+    return mapDbTrack(data);
+  }
+
   return withLock(async () => {
     const lib = await readLibrary();
-    const index = lib.tracks.findIndex((t) => t.id === id);
+    const tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
+    const index = tracks.findIndex((t) => t.id === id);
     if (index === -1) return null;
 
-    const current = lib.tracks[index];
+    const current = tracks[index];
     const updated = {
       ...current,
       ...(typeof patch.title === 'string' && patch.title.trim() ? { title: patch.title.trim() } : {}),
@@ -70,23 +222,47 @@ export async function updateTrack(id, patch) {
       ...(patch.incrementPlayCount ? { playCount: (current.playCount || 0) + 1 } : {}),
     };
 
-    lib.tracks[index] = updated;
-    await writeLibraryRaw(lib);
-    return updated;
+    tracks[index] = updated;
+    await writeLibraryRaw({ tracks, playlists: lib.playlists });
+    return mapLocalTrack(updated);
   });
 }
 
 export async function deleteTrack(id) {
+  if (isSupabaseConfigured()) {
+    const admin = getSupabaseAdminClient();
+    const { data: current, error: readErr } = await admin
+      .from('tracks')
+      .select('id, audio_path, cover_path, file_name, cover_file')
+      .eq('id', id)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!current) return false;
+
+    const { error: delErr } = await admin.from('tracks').delete().eq('id', id);
+    if (delErr) throw new Error(delErr.message);
+
+    await removeFromSupabaseStorage([current.audio_path, current.cover_path]);
+    if (current.file_name) {
+      await fs.unlink(path.join(AUDIO_DIR, path.basename(current.file_name))).catch(() => {});
+    }
+    if (current.cover_file) {
+      await fs.unlink(path.join(COVERS_DIR, path.basename(current.cover_file))).catch(() => {});
+    }
+    return true;
+  }
+
   return withLock(async () => {
     const lib = await readLibrary();
-    const index = lib.tracks.findIndex((t) => t.id === id);
+    const tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
+    const index = tracks.findIndex((t) => t.id === id);
     if (index === -1) return false;
 
-    const [removed] = lib.tracks.splice(index, 1);
+    const [removed] = tracks.splice(index, 1);
     for (const playlist of lib.playlists) {
       playlist.trackIds = playlist.trackIds.filter((tid) => tid !== id);
     }
-    await writeLibraryRaw(lib);
+    await writeLibraryRaw({ tracks, playlists: lib.playlists });
 
     if (removed.fileName) {
       await fs.unlink(path.join(AUDIO_DIR, path.basename(removed.fileName))).catch(() => {});
@@ -98,31 +274,94 @@ export async function deleteTrack(id) {
   });
 }
 
-export async function createPlaylist(name) {
+export async function createPlaylist(name, id = crypto.randomUUID()) {
+  if (isSupabaseConfigured()) {
+    const admin = getSupabaseAdminClient();
+    const { data, error } = await admin
+      .from('playlists')
+      .insert({ id, name: name.trim() })
+      .select('*')
+      .single();
+    if (error) throw new Error(error.message);
+    return {
+      id: data.id,
+      name: data.name,
+      trackIds: [],
+      createdAt: data.created_at,
+    };
+  }
+
   return withLock(async () => {
     const lib = await readLibrary();
+    const tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
     const playlist = {
-      id: crypto.randomUUID(),
+      id,
       name: name.trim(),
       trackIds: [],
       createdAt: new Date().toISOString(),
     };
     lib.playlists.push(playlist);
-    await writeLibraryRaw(lib);
+    await writeLibraryRaw({ tracks, playlists: lib.playlists });
     return playlist;
   });
 }
 
 export async function updatePlaylist(id, { name, addTrackId, removeTrackId }) {
+  if (isSupabaseConfigured()) {
+    const admin = getSupabaseAdminClient();
+    const { data: existing, error: readErr } = await admin
+      .from('playlists')
+      .select('*')
+      .eq('id', id)
+      .maybeSingle();
+    if (readErr) throw new Error(readErr.message);
+    if (!existing) return null;
+
+    if (typeof name === 'string' && name.trim()) {
+      const { error } = await admin.from('playlists').update({ name: name.trim() }).eq('id', id);
+      if (error) throw new Error(error.message);
+    }
+
+    if (addTrackId) {
+      const { data: links } = await admin
+        .from('playlist_tracks')
+        .select('position')
+        .eq('playlist_id', id)
+        .order('position', { ascending: false })
+        .limit(1);
+      const nextPos = (links?.[0]?.position ?? -1) + 1;
+      const { error } = await admin
+        .from('playlist_tracks')
+        .upsert(
+          { playlist_id: id, track_id: addTrackId, position: nextPos },
+          { onConflict: 'playlist_id,track_id', ignoreDuplicates: true }
+        );
+      if (error) throw new Error(error.message);
+    }
+
+    if (removeTrackId) {
+      const { error } = await admin
+        .from('playlist_tracks')
+        .delete()
+        .eq('playlist_id', id)
+        .eq('track_id', removeTrackId);
+      if (error) throw new Error(error.message);
+    }
+
+    const lib = await readLibrary();
+    return lib.playlists.find((p) => p.id === id) || null;
+  }
+
   return withLock(async () => {
     const lib = await readLibrary();
+    const tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
     const playlist = lib.playlists.find((p) => p.id === id);
     if (!playlist) return null;
 
     if (typeof name === 'string' && name.trim()) {
       playlist.name = name.trim();
     }
-    if (addTrackId && lib.tracks.some((t) => t.id === addTrackId)) {
+    if (addTrackId && tracks.some((t) => t.id === addTrackId)) {
       if (!playlist.trackIds.includes(addTrackId)) {
         playlist.trackIds.push(addTrackId);
       }
@@ -131,18 +370,26 @@ export async function updatePlaylist(id, { name, addTrackId, removeTrackId }) {
       playlist.trackIds = playlist.trackIds.filter((tid) => tid !== removeTrackId);
     }
 
-    await writeLibraryRaw(lib);
+    await writeLibraryRaw({ tracks, playlists: lib.playlists });
     return playlist;
   });
 }
 
 export async function deletePlaylist(id) {
+  if (isSupabaseConfigured()) {
+    const admin = getSupabaseAdminClient();
+    const { data, error } = await admin.from('playlists').delete().eq('id', id).select('id');
+    if (error) throw new Error(error.message);
+    return Array.isArray(data) && data.length > 0;
+  }
+
   return withLock(async () => {
     const lib = await readLibrary();
+    const tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
     const before = lib.playlists.length;
     lib.playlists = lib.playlists.filter((p) => p.id !== id);
     if (lib.playlists.length === before) return false;
-    await writeLibraryRaw(lib);
+    await writeLibraryRaw({ tracks, playlists: lib.playlists });
     return true;
   });
 }

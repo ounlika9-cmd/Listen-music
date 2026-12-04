@@ -17,7 +17,8 @@ function openDb() {
 }
 
 export async function saveTrackOffline(track) {
-  const audioRes = await fetch(`/api/stream/${encodeURIComponent(track.id)}`);
+  const audioSrc = track.audioUrl || `/api/stream/${encodeURIComponent(track.id)}`;
+  const audioRes = await fetch(audioSrc);
   if (!audioRes.ok) {
     throw new Error('Failed to download audio for offline playback');
   }
@@ -25,7 +26,8 @@ export async function saveTrackOffline(track) {
 
   let coverBlob = null;
   try {
-    const coverRes = await fetch(`/api/cover/${encodeURIComponent(track.id)}`);
+    const coverSrc = track.coverUrl || `/api/cover/${encodeURIComponent(track.id)}`;
+    const coverRes = await fetch(coverSrc);
     if (coverRes.ok) {
       coverBlob = await coverRes.blob();
     }

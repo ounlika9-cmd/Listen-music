@@ -29,3 +29,15 @@
 ```powershell
 npm test
 ```
+
+## ភ្ជាប់ Supabase Cloud (Database + Storage) & Vercel
+1. ចម្លង `.env.example` ទៅ `.env` រួចបំពេញ `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` (និង `APP_PASSCODE` ជាជម្រើស)។
+2. ដាក់ SQL schema ក្នុង `supabase/migrations/20261204110000_init_music_library.sql` ទៅ Supabase។
+3. Upload បទចម្រៀងដែលមានស្រាប់ពី `storage/` ឡើង Supabase Cloud៖
+   ```powershell
+   npm run migrate:supabase
+   ```
+4. នៅលើ **Vercel**:
+   - Import repo `listen-music` (អក្សរតូចទាំងអស់)
+   - បន្ថែម Environment Variables (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_BUCKET=music`, និង `APP_PASSCODE`)
+   - Deploy! Device ទាំងអស់អាចស្ដាប់ចម្រៀងពី Supabase Cloud ២៤ ម៉ោងទោះបិទកុំព្យូទ័រក៏ដោយ (ចំណែកការ Convert YouTube → MP3 ថ្មីៗត្រូវរត់នៅលើកុំព្យូទ័រ `npm start` ឬ Docker)។

@@ -4,9 +4,17 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
-import { TEMP_DIR, ensureStorageDirs, resolveBinary } from '../server/config.js';
-import { createApp } from '../server/index.js';
-import { extractYouTubeVideoId, normalizeYouTubeUrl } from '../server/youtubeService.js';
+
+// Force local storage isolation during automated tests even when .env has Supabase configured
+process.env.SORASOUND_DISABLE_ENV = '1';
+delete process.env.SUPABASE_URL;
+delete process.env.SUPABASE_PUBLISHABLE_KEY;
+delete process.env.SUPABASE_SECRET_KEY;
+delete process.env.APP_PASSCODE;
+
+const { TEMP_DIR, ensureStorageDirs, resolveBinary } = await import('../server/config.js');
+const { createApp } = await import('../server/index.js');
+const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/youtubeService.js');
 
 const execFileAsync = promisify(execFile);
 
@@ -14,7 +22,10 @@ test('YouTube URL validation & normalization', () => {
   assert.equal(extractYouTubeVideoId('https://www.youtube.com/watch?v=dQw4w9WgXcQ'), 'dQw4w9WgXcQ');
   assert.equal(extractYouTubeVideoId('https://youtu.be/dQw4w9WgXcQ?t=12'), 'dQw4w9WgXcQ');
   assert.equal(extractYouTubeVideoId('https://youtube.com/shorts/abcdefghijk'), 'abcdefghijk');
-  assert.equal(extractYouTubeVideoId('https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD1'), 'dQw4w9WgXcQ');
+  assert.equal(
+    extractYouTubeVideoId('https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RD1'),
+    'dQw4w9WgXcQ'
+  );
 
   assert.deepEqual(normalizeYouTubeUrl('https://youtu.be/dQw4w9WgXcQ?si=123'), {
     videoId: 'dQw4w9WgXcQ',
@@ -27,13 +38,16 @@ test('YouTube URL validation & normalization', () => {
   assert.equal(extractYouTubeVideoId('not a url'), null);
 });
 
-test('HTTP API health, upload, range streaming, playlists, and validation', async (t) => {
+test('HTTP API health, upload, range streaming, playlists, and passcode protection', async (t) => {
   ensureStorageDirs();
   const app = await createApp();
   const server = await new Promise((resolve) => {
     const s = app.listen(0, '127.0.0.1', () => resolve(s));
   });
-  t.after(() => server.close());
+  t.after(() => {
+    delete process.env.APP_PASSCODE;
+    server.close();
+  });
 
   const { port } = server.address();
   const baseUrl = `http://127.0.0.1:${port}`;
@@ -43,6 +57,7 @@ test('HTTP API health, upload, range streaming, playlists, and validation', asyn
   assert.equal(healthRes.status, 200);
   const health = await healthRes.json();
   assert.equal(health.ok, true);
+  assert.equal(health.cloud.enabled, false);
   assert.equal(health.tools.ytdlp.available, true);
   assert.equal(health.tools.ffmpeg.available, true);
 
@@ -76,11 +91,12 @@ test('HTTP API health, upload, range streaming, playlists, and validation', asyn
   assert.ok(createdTrack.duration >= 1);
 
   t.after(async () => {
+    delete process.env.APP_PASSCODE;
     await fetch(`${baseUrl}/api/tracks/${createdTrack.id}`, { method: 'DELETE' }).catch(() => {});
     await fs.unlink(sampleMp3).catch(() => {});
   });
 
-  // 3. Stream full & HTTP 206 Range request (critical for mobile background/lock-screen seeking)
+  // 3. Stream full & HTTP 206 Range request
   const rangeRes = await fetch(`${baseUrl}/api/stream/${createdTrack.id}`, {
     headers: { Range: 'bytes=0-127' },
   });
@@ -121,15 +137,44 @@ test('HTTP API health, upload, range streaming, playlists, and validation', asyn
   const plDel = await fetch(`${baseUrl}/api/playlists/${playlist.id}`, { method: 'DELETE' });
   assert.equal(plDel.status, 200);
 
-  // 6. Invalid YouTube convert URL returns 400
-  const badConvert = await fetch(`${baseUrl}/api/youtube/convert`, {
+  // 6. Optional APP_PASSCODE enforcement
+  process.env.APP_PASSCODE = '2026';
+  const blockedDelete = await fetch(`${baseUrl}/api/tracks/${createdTrack.id}`, {
+    method: 'DELETE',
+  });
+  assert.equal(blockedDelete.status, 401);
+  const blockedBody = await blockedDelete.json();
+  assert.equal(blockedBody.code, 'PASSCODE_REQUIRED');
+
+  const allowedRead = await fetch(`${baseUrl}/api/tracks`);
+  assert.equal(allowedRead.status, 200);
+
+  const verifyBad = await fetch(`${baseUrl}/api/auth/verify`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode: 'wrong' }),
+  });
+  assert.equal(verifyBad.status, 401);
+
+  const verifyGood = await fetch(`${baseUrl}/api/auth/verify`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ passcode: '2026' }),
+  });
+  assert.equal(verifyGood.status, 200);
+
+  // 7. Invalid YouTube convert URL returns 400 with valid passcode
+  const badConvert = await fetch(`${baseUrl}/api/youtube/convert`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-app-passcode': '2026' },
     body: JSON.stringify({ url: 'https://example.com/not-youtube' }),
   });
   assert.equal(badConvert.status, 400);
 
-  // 7. Delete track
-  const delRes = await fetch(`${baseUrl}/api/tracks/${createdTrack.id}`, { method: 'DELETE' });
+  // 8. Delete track with valid passcode
+  const delRes = await fetch(`${baseUrl}/api/tracks/${createdTrack.id}`, {
+    method: 'DELETE',
+    headers: { 'x-app-passcode': '2026' },
+  });
   assert.equal(delRes.status, 200);
 });

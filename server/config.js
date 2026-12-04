@@ -7,14 +7,40 @@ const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
 export const ROOT_DIR = path.resolve(__dirname, '..');
+
+const envPath = path.join(ROOT_DIR, '.env');
+if (process.env.SORASOUND_DISABLE_ENV !== '1' && fs.existsSync(envPath)) {
+  try {
+    process.loadEnvFile?.(envPath);
+  } catch {
+    // Ignore malformed or missing .env
+  }
+}
+
+export const IS_VERCEL = process.env.VERCEL === '1';
 export const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
-export const STORAGE_DIR = path.join(ROOT_DIR, 'storage');
+export const STORAGE_DIR = IS_VERCEL
+  ? path.join(os.tmpdir(), 'sorasound-storage')
+  : path.join(ROOT_DIR, 'storage');
 export const AUDIO_DIR = path.join(STORAGE_DIR, 'audio');
 export const COVERS_DIR = path.join(STORAGE_DIR, 'covers');
 export const TEMP_DIR = path.join(STORAGE_DIR, 'tmp');
 export const LIBRARY_PATH = path.join(STORAGE_DIR, 'library.json');
 
 export const PORT = Number(process.env.PORT) || 3000;
+
+export function getSupabaseConfig() {
+  return {
+    url: (process.env.SUPABASE_URL || '').trim().replace(/\/+$/, ''),
+    publishableKey: (process.env.SUPABASE_PUBLISHABLE_KEY || '').trim(),
+    secretKey: (process.env.SUPABASE_SECRET_KEY || '').trim(),
+    bucket: (process.env.SUPABASE_BUCKET || 'music').trim() || 'music',
+  };
+}
+
+export function getAppPasscode() {
+  return (process.env.APP_PASSCODE || '').trim();
+}
 
 export function ensureStorageDirs() {
   for (const dir of [STORAGE_DIR, AUDIO_DIR, COVERS_DIR, TEMP_DIR]) {

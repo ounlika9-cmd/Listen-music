@@ -179,16 +179,95 @@ function showToast(message) {
   setTimeout(() => toast.remove(), 2800);
 }
 
+function getPasscode() {
+  return localStorage.getItem('sorasound_passcode') || '';
+}
+
+function getTrackCoverUrl(track) {
+  return track?.coverUrl || `/api/cover/${encodeURIComponent(track.id)}`;
+}
+
 async function apiJson(url, options = {}) {
+  const passcode = getPasscode();
   const res = await fetch(url, {
-    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
     ...options,
+    headers: {
+      'Content-Type': 'application/json',
+      ...(passcode ? { 'x-app-passcode': passcode } : {}),
+      ...(options.headers || {}),
+    },
   });
   const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data.code === 'PASSCODE_REQUIRED') {
+    const unlocked = await promptPasscodeUnlock();
+    if (unlocked) {
+      return apiJson(url, options);
+    }
+  }
   if (!res.ok) {
     throw new Error(data.error || `HTTP ${res.status}`);
   }
   return data;
+}
+
+function promptPasscodeUnlock() {
+  return new Promise((resolve) => {
+    const input = el('input', {
+      type: 'password',
+      placeholder: t('passcodePlaceholder'),
+      style:
+        'width:100%;height:42px;padding:0 12px;border-radius:10px;border:1px solid rgba(255,255,255,0.2);background:rgba(9,11,16,0.7);outline:none;font-size:0.95rem;',
+    });
+    const desc = el('p', {
+      textContent: t('passcodeDesc'),
+      style: 'margin:0 0 6px;color:#98a2b3;font-size:0.85rem;',
+    });
+    const unlockBtn = el('button', {
+      type: 'submit',
+      className: 'btn btn-primary',
+      textContent: t('passcodeBtn'),
+      style: 'width:100%;margin-top:6px;',
+    });
+
+    const form = el(
+      'form',
+      {
+        style: 'display:flex;flex-direction:column;gap:8px;',
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const code = input.value.trim();
+          if (!code) return;
+          try {
+            const checkRes = await fetch('/api/auth/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ passcode: code }),
+            });
+            if (!checkRes.ok) {
+              showToast(t('passcodeInvalid'));
+              return;
+            }
+            localStorage.setItem('sorasound_passcode', code);
+            closeModal();
+            showToast(t('passcodeUnlocked'));
+            resolve(true);
+          } catch {
+            showToast(t('passcodeInvalid'));
+          }
+        },
+      },
+      [desc, input, unlockBtn]
+    );
+
+    openModal(t('passcodeTitle'), [form]);
+    setTimeout(() => input.focus(), 60);
+
+    const onClose = () => {
+      els.modalCloseBtn.removeEventListener('click', onClose);
+      resolve(false);
+    };
+    els.modalCloseBtn.addEventListener('click', onClose, { once: true });
+  });
 }
 
 function applyLanguage() {
@@ -371,7 +450,7 @@ function renderTracks() {
     const isOffline = state.offlineIds.has(track.id);
 
     const coverImg = el('img', {
-      src: `/api/cover/${encodeURIComponent(track.id)}`,
+      src: getTrackCoverUrl(track),
       alt: track.title,
       loading: 'lazy',
     });
@@ -842,14 +921,19 @@ function renderPhoneHealth() {
 
   const items = [
     {
+      name: t('cloudLabel'),
+      ok: Boolean(health?.cloud?.enabled),
+      detail: health?.cloud?.enabled ? t('cloudConnected') : t('cloudLocal'),
+    },
+    {
       name: 'yt-dlp',
       ok: health?.tools?.ytdlp?.available,
-      detail: health?.tools?.ytdlp?.version || 'Not detected',
+      detail: health?.tools?.ytdlp?.version || (health?.vercel ? 'Local PC / Docker only' : 'Not detected'),
     },
     {
       name: 'FFmpeg',
       ok: health?.tools?.ffmpeg?.available,
-      detail: health?.tools?.ffmpeg?.available ? 'Ready' : 'Not detected',
+      detail: health?.tools?.ffmpeg?.available ? 'Ready' : (health?.vercel ? 'Local PC / Docker only' : 'Not detected'),
     },
     {
       name: 'Media Session API',
@@ -862,6 +946,23 @@ function renderPhoneHealth() {
       detail: `${state.offlineIds.size} ${t('tracksCount')} (${formatBytes(state.offlineBytes)})`,
     },
   ];
+
+  const existingBanner = document.getElementById('vercel-converter-banner');
+  if (health && !health.converterSupported) {
+    if (!existingBanner) {
+      const banner = el('div', {
+        id: 'vercel-converter-banner',
+        className: 'job-card',
+        style: 'margin-bottom:14px;border-color:rgba(245,158,11,0.45);color:#fcd34d;font-size:0.84rem;',
+        textContent: t('vercelConverterNotice'),
+      });
+      els.views.convert.insertBefore(banner, els.views.convert.firstChild);
+    } else {
+      existingBanner.textContent = t('vercelConverterNotice');
+    }
+  } else if (existingBanner) {
+    existingBanner.remove();
+  }
 
   for (const item of items) {
     els.healthGrid.appendChild(
@@ -894,7 +995,7 @@ function updateNowPlayingUI() {
     return;
   }
 
-  const coverUrl = `/api/cover/${encodeURIComponent(track.id)}`;
+  const coverUrl = getTrackCoverUrl(track);
   els.miniCover.src = coverUrl;
   els.miniTitle.textContent = track.title;
   els.miniArtist.textContent = track.artist || 'SoraSound';
@@ -996,8 +1097,28 @@ function bindEvents() {
       formData.append('files', file);
     }
     try {
-      const res = await fetch('/api/tracks/upload', { method: 'POST', body: formData });
+      const passcode = getPasscode();
+      const res = await fetch('/api/tracks/upload', {
+        method: 'POST',
+        headers: passcode ? { 'x-app-passcode': passcode } : {},
+        body: formData,
+      });
       const data = await res.json();
+      if (res.status === 401 && data.code === 'PASSCODE_REQUIRED') {
+        const unlocked = await promptPasscodeUnlock();
+        if (unlocked) {
+          const retryRes = await fetch('/api/tracks/upload', {
+            method: 'POST',
+            headers: { 'x-app-passcode': getPasscode() },
+            body: formData,
+          });
+          const retryData = await retryRes.json();
+          if (!retryRes.ok) throw new Error(retryData.error || 'Upload failed');
+          showToast(t('toastUploaded'));
+          await refreshLibrary();
+          return;
+        }
+      }
       if (!res.ok) throw new Error(data.error || 'Upload failed');
       showToast(t('toastUploaded'));
       await refreshLibrary();

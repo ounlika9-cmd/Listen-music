@@ -79,8 +79,8 @@ export class BackgroundAudioEngine extends EventTarget {
 
     this.#revokeObjectUrls();
 
-    let src = `/api/stream/${encodeURIComponent(track.id)}`;
-    let artworkUrl = `${window.location.origin}/api/cover/${encodeURIComponent(track.id)}`;
+    let src = track.audioUrl || `/api/stream/${encodeURIComponent(track.id)}`;
+    let artworkUrl = track.coverUrl || `${window.location.origin}/api/cover/${encodeURIComponent(track.id)}`;
 
     try {
       const offline = await getOfflineTrack(track.id);
@@ -277,7 +277,7 @@ export class BackgroundAudioEngine extends EventTarget {
     if (idx !== -1) {
       this.queue[idx] = updatedTrack;
       if (idx === this.currentIndex) {
-        const coverUrl = `${window.location.origin}/api/cover/${encodeURIComponent(updatedTrack.id)}`;
+        const coverUrl = updatedTrack.coverUrl || `${window.location.origin}/api/cover/${encodeURIComponent(updatedTrack.id)}`;
         this.#updateMediaMetadata(updatedTrack, coverUrl);
       }
       this.#emit('queuechange');

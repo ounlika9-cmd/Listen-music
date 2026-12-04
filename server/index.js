@@ -2,12 +2,10 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import express from 'express';
 import { PORT, PUBLIC_DIR, ensureStorageDirs, getLanUrls } from './config.js';
-import { readLibrary } from './libraryStore.js';
 import { createApiRouter } from './routes/api.js';
 
 export async function createApp() {
   ensureStorageDirs();
-  await readLibrary();
 
   const app = express();
   app.disable('x-powered-by');
@@ -34,6 +32,14 @@ export async function createApp() {
   });
 
   return app;
+}
+
+let cachedAppPromise = null;
+export function getApp() {
+  if (!cachedAppPromise) {
+    cachedAppPromise = createApp();
+  }
+  return cachedAppPromise;
 }
 
 const currentFile = fileURLToPath(import.meta.url);

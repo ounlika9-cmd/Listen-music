@@ -3,7 +3,8 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { AUDIO_DIR, COVERS_DIR, ensureStorageDirs, resolveBinary } from './config.js';
+import { AUDIO_DIR, COVERS_DIR, IS_VERCEL, ensureStorageDirs, resolveBinary } from './config.js';
+import { canWriteSupabase, uploadToSupabaseStorage } from './supabaseClient.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -76,6 +77,15 @@ export function getToolPaths() {
 }
 
 export async function checkToolStatus() {
+  if (IS_VERCEL) {
+    return {
+      ytdlp: { available: false, path: 'yt-dlp', error: 'Unavailable on Vercel serverless' },
+      ffmpeg: { available: false, path: 'ffmpeg', error: 'Unavailable on Vercel serverless' },
+      ffprobe: { available: false, path: 'ffprobe', error: 'Unavailable on Vercel serverless' },
+      node: { available: true, version: process.version, path: process.execPath },
+    };
+  }
+
   const { ytdlp, ffmpeg, ffprobe } = getToolPaths();
 
   const checkOne = async (bin, args) => {
@@ -326,7 +336,25 @@ export async function convertYouTubeToMp3({
 
     const audioStat = await fs.stat(finalAudioPath);
     const measuredDuration = (await probeAudioDuration(finalAudioPath)) || info.duration || 0;
-    keepFinalMp3 = true;
+
+    let audioPath = null;
+    let coverPath = null;
+    let storedFileName = `${trackId}.mp3`;
+    let storedCoverFile = coverFile;
+
+    if (canWriteSupabase()) {
+      onProgress({ stage: 'uploading', percent: 96, message: 'Uploading MP3 to Cloud Storage...' });
+      audioPath = await uploadToSupabaseStorage(`audio/${trackId}.mp3`, finalAudioPath, 'audio/mpeg');
+      if (coverFile) {
+        coverPath = await uploadToSupabaseStorage(`covers/${trackId}.jpg`, finalCoverPath, 'image/jpeg');
+        await fs.unlink(finalCoverPath).catch(() => {});
+      }
+      storedFileName = null;
+      storedCoverFile = null;
+      keepFinalMp3 = false;
+    } else {
+      keepFinalMp3 = true;
+    }
 
     onProgress({ stage: 'completed', percent: 100, message: 'Ready to play!' });
 
@@ -338,8 +366,10 @@ export async function convertYouTubeToMp3({
       duration: measuredDuration,
       bitrate: targetBitrate,
       sizeBytes: audioStat.size,
-      fileName: `${trackId}.mp3`,
-      coverFile,
+      audioPath,
+      coverPath,
+      fileName: storedFileName,
+      coverFile: storedCoverFile,
       sourceUrl: normalized.url,
       videoId: info.videoId,
       favorite: false,
