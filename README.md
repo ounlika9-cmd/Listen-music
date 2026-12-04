@@ -9,12 +9,17 @@
 - **Bilingual UI (ខ្មែរ / English)** + **Sleep Timer** + **Playlists & Favorites** + **Local MP3 Upload** + **QR Code សម្រាប់ភ្ជាប់ទូរស័ព្ទ**។
 
 ## របៀបបើកដំណើរការ (How to Run)
-1. ចុចពីរដងលើ `start.bat` ឬបើក Terminal ក្នុងថតគម្រោងហើយវាយ៖
+1. ដំឡើង Dependencies និងទាញយកបទចម្រៀងស្រាប់ៗពី `seed-playlist.json` (បើបើកលើម៉ាស៊ីនថ្មី)៖
+   ```powershell
+   npm install
+   npm run seed
+   ```
+2. ចុចពីរដងលើ `start.bat` ឬបើក Terminal ក្នុងថតគម្រោងហើយវាយ៖
    ```powershell
    npm start
    ```
-2. បើក Browser ទៅកាន់ `http://localhost:3000` (ឬស្កេន QR Code នៅក្នុងផ្ទាំង **ទូរស័ព្ទ / Phone** ដើម្បីបើកនៅលើទូរស័ព្ទតាម Wi-Fi ដូចគ្នា)។
-3. នៅលើទូរស័ព្ទ ចុច **Add to Home Screen / Install App** ដើម្បីដំឡើងជា PWA ពេញលេញ។
+3. បើក Browser ទៅកាន់ `http://localhost:3000` (ឬស្កេន QR Code នៅក្នុងផ្ទាំង **ទូរស័ព្ទ / Phone** ដើម្បីបើកនៅលើទូរស័ព្ទតាម Wi-Fi ដូចគ្នា)។
+4. នៅលើទូរស័ព្ទ ចុច **Add to Home Screen / Install App** ដើម្បីដំឡើងជា PWA ពេញលេញ។
 
 ## គន្លឹះសម្រាប់ Android / iPhone ពេលបិទអេក្រង់
 - **Android (Honor / Xiaomi / Oppo / Samsung)**: ប្រសិនបើទូរស័ព្ទកាត់ផ្តាច់សំឡេងពេលចាក់បាន ៥–១០ នាទី សូមចូល `Settings → Battery → App launch / Battery optimization` សម្រាប់ Chrome/PWA ហើយជ្រើសរើស **Unrestricted / Don't optimize**។
