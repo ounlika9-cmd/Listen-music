@@ -141,7 +141,7 @@ async function extractSubtitlesFromInfo(info) {
 export function extractLyricsFromDescription(description) {
   const rawLines = String(description || '').split(/\r?\n/);
   const skipPattern =
-    /(https?:\/\/|youtu\.be|facebook|instagram|tiktok|youtube|subscribe|copyright|all rights|thank you for watching|please let|official mv|official audio|official url|follow|executive|creative consultant|creative director|composer|melody|production|producer|director|assist|focus puller|gaffer|crews|rhm|hang meas|design|channel\s*:|original by|music reproduced|cover by|photographic|lyric video|dp\s*:|ac\s*:|ad\s*:|សូមកុំ|គ្មានបំណងបំពាន|អរគុណសម្រាប់ការទស្សនា|ទស្សនា\s*full|ស្ដាប់បទពេញ|បទ\s*:|ច្រៀង\s*:|ប្រភព\s*:|រចនា\s*:|និពន្ធ|សម្រួលតន្ត្រី|ច្រៀងដោយ|ទំនុកច្រៀង|អត្ថបទចម្រៀង|សរសេរ|ប្រភព|បទ៖|^#|^•|^-{3,}|^={3,}|^\*{4,}|^\.{4,}|[▬▓▒░]{3,})/i;
+    /(https?:\/\/|youtu\.be|facebook|instagram|tiktok|youtube|subscribe|copyright|all rights|thank you for watching|please let|official mv|official audio|official url|follow|executive|creative consultant|creative director|composer|melody|production|producer|director|assist|focus puller|gaffer|crews|rhm|hang meas|design|channel\s*:|original by|music reproduced|cover by|photographic|lyric video|dp\s*:|ac\s*:|ad\s*:|សូមកុំ|គ្មានបំណងបំពាន|អរគុណសម្រាប់ការទស្សនា|ទស្សនា\s*full|ស្ដាប់បទពេញ|^បទ\s*[:៖]|^ច្រៀង\s*[:៖]|^ប្រភព\s*[:៖]|^រចនា\s*[:៖]|^និពន្ធ|^សម្រួលតន្ត្រី|^ច្រៀងដោយ|^ទំនុកច្រៀង\s*[:៖]|^អត្ថបទចម្រៀង\s*[:៖]?$|^សរសេរ|^#|^•|^-{3,}|^={3,}|^\*{4,}|^\.{4,}|[▬▓▒░]{3,})/i;
 
   const creditColonLines = rawLines.filter((l) => /^[A-Za-z\s.&/]{2,28}:\s*\S+/.test(l.trim())).length;
   if (creditColonLines >= 5) return null;
