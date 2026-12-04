@@ -1,0 +1,26 @@
+# សូរស័ព្ទ · SoraSound Music Player & YouTube → MP3
+
+កម្មវិធីចាក់ចម្រៀងបែប Mobile-First PWA ដែលគាំទ្រការចាក់ចម្រៀង **ទោះបិទអេក្រង់ទូរស័ព្ទក៏នៅតែលឺ** និងមានមុខងារ **បំប្លែងវីដេអូ YouTube ទៅជា MP3**។
+
+## មុខងារសំខាន់ៗ (Features)
+- **Background & Lock-Screen Audio Playback**: ប្រើប្រាស់ HTML5 `<audio>` ពិតប្រាកដ រួមជាមួយ `Media Session API` (Play, Pause, Next, Previous, Seek, Album Art លើអេក្រង់ Lock Screen) និងគាំទ្រការលេងបន្តដោយស្វ័យប្រវត្តិ។
+- **YouTube → MP3 Converter**: បិទភ្ជាប់តំណរភ្ជាប់ YouTube (`watch`, `shorts`, `youtu.be`, `music.youtube.com`) ឬស្វែងរកបទចម្រៀងលើ YouTube ដោយផ្ទាល់ ដើម្បីបំប្លែងជា MP3 (128 / 192 / 320 kbps) ដោយប្រើ `yt-dlp` និង `FFmpeg` ជាមួយរូបភាព Cover Art និង ID3 tags។
+- **Offline Listening (IndexedDB)**: រក្សាទុកបទចម្រៀងក្នុង Browser / PWA សម្រាប់ស្ដាប់ដោយគ្មានអ៊ីនធឺណិត (និងគាំទ្រការទាញយកឯកសារ `.mp3` ដោយផ្ទាល់)។
+- **Bilingual UI (ខ្មែរ / English)** + **Sleep Timer** + **Playlists & Favorites** + **Local MP3 Upload** + **QR Code សម្រាប់ភ្ជាប់ទូរស័ព្ទ**។
+
+## របៀបបើកដំណើរការ (How to Run)
+1. ចុចពីរដងលើ `start.bat` ឬបើក Terminal ក្នុងថតគម្រោងហើយវាយ៖
+   ```powershell
+   npm start
+   ```
+2. បើក Browser ទៅកាន់ `http://localhost:3000` (ឬស្កេន QR Code នៅក្នុងផ្ទាំង **ទូរស័ព្ទ / Phone** ដើម្បីបើកនៅលើទូរស័ព្ទតាម Wi-Fi ដូចគ្នា)។
+3. នៅលើទូរស័ព្ទ ចុច **Add to Home Screen / Install App** ដើម្បីដំឡើងជា PWA ពេញលេញ។
+
+## គន្លឹះសម្រាប់ Android / iPhone ពេលបិទអេក្រង់
+- **Android (Honor / Xiaomi / Oppo / Samsung)**: ប្រសិនបើទូរស័ព្ទកាត់ផ្តាច់សំឡេងពេលចាក់បាន ៥–១០ នាទី សូមចូល `Settings → Battery → App launch / Battery optimization` សម្រាប់ Chrome/PWA ហើយជ្រើសរើស **Unrestricted / Don't optimize**។
+- **iPhone (Safari)**: បើកតាម Safari ហើយជ្រើស `Share → Add to Home Screen`។
+
+## តេស្តកម្មវិធី (Run Tests)
+```powershell
+npm test
+```

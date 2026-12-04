@@ -1,0 +1,97 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+
+export const ROOT_DIR = path.resolve(__dirname, '..');
+export const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
+export const STORAGE_DIR = path.join(ROOT_DIR, 'storage');
+export const AUDIO_DIR = path.join(STORAGE_DIR, 'audio');
+export const COVERS_DIR = path.join(STORAGE_DIR, 'covers');
+export const TEMP_DIR = path.join(STORAGE_DIR, 'tmp');
+export const LIBRARY_PATH = path.join(STORAGE_DIR, 'library.json');
+
+export const PORT = Number(process.env.PORT) || 3000;
+
+export function ensureStorageDirs() {
+  for (const dir of [STORAGE_DIR, AUDIO_DIR, COVERS_DIR, TEMP_DIR]) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+}
+
+/**
+ * Resolves an executable on Windows/Unix, including WinGet link & package directories
+ * so newly installed tools work even if the current shell has an older PATH.
+ */
+export function resolveBinary(binaryName) {
+  const isWin = process.platform === 'win32';
+  const exeName = isWin && !binaryName.endsWith('.exe') ? `${binaryName}.exe` : binaryName;
+
+  const pathEntries = (process.env.PATH || '').split(path.delimiter).filter(Boolean);
+  const candidateDirs = [...pathEntries];
+
+  if (isWin && process.env.LOCALAPPDATA) {
+    const wingetLinks = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Links');
+    candidateDirs.push(wingetLinks);
+
+    const wingetPackages = path.join(process.env.LOCALAPPDATA, 'Microsoft', 'WinGet', 'Packages');
+    if (fs.existsSync(wingetPackages)) {
+      try {
+        for (const pkg of fs.readdirSync(wingetPackages)) {
+          const pkgPath = path.join(wingetPackages, pkg);
+          candidateDirs.push(pkgPath);
+          // Check one and two levels deeper for bin directories (e.g. Gyan.FFmpeg)
+          for (const entry of safeReadDirs(pkgPath)) {
+            candidateDirs.push(entry);
+            candidateDirs.push(path.join(entry, 'bin'));
+            for (const nested of safeReadDirs(entry)) {
+              candidateDirs.push(nested);
+              candidateDirs.push(path.join(nested, 'bin'));
+            }
+          }
+        }
+      } catch {
+        // Ignore permission/read issues during directory scan
+      }
+    }
+  }
+
+  for (const dir of candidateDirs) {
+    const fullPath = path.join(dir, exeName);
+    if (fs.existsSync(fullPath)) {
+      return fullPath;
+    }
+  }
+
+  return binaryName;
+}
+
+function safeReadDirs(parentDir) {
+  try {
+    return fs
+      .readdirSync(parentDir, { withFileTypes: true })
+      .filter((d) => d.isDirectory())
+      .map((d) => path.join(parentDir, d.name));
+  } catch {
+    return [];
+  }
+}
+
+export function getLanUrls(port = PORT) {
+  const interfaces = os.networkInterfaces();
+  const urls = [];
+
+  for (const ifaceList of Object.values(interfaces)) {
+    if (!ifaceList) continue;
+    for (const iface of ifaceList) {
+      if (iface.family === 'IPv4' && !iface.internal) {
+        urls.push(`http://${iface.address}:${port}`);
+      }
+    }
+  }
+
+  return urls;
+}

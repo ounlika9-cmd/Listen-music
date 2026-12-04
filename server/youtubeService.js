@@ -1,0 +1,472 @@
+import { execFile, spawn } from 'node:child_process';
+import crypto from 'node:crypto';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { promisify } from 'node:util';
+import { AUDIO_DIR, COVERS_DIR, ensureStorageDirs, resolveBinary } from './config.js';
+
+const execFileAsync = promisify(execFile);
+
+const ALLOWED_YT_HOSTS = new Set([
+  'youtube.com',
+  'www.youtube.com',
+  'm.youtube.com',
+  'music.youtube.com',
+  'youtu.be',
+  'www.youtu.be',
+]);
+
+const VIDEO_ID_RE = /^[a-zA-Z0-9_-]{11}$/;
+
+export function extractYouTubeVideoId(rawUrl) {
+  if (typeof rawUrl !== 'string') return null;
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+
+  let parsed;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return null;
+  }
+
+  if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') {
+    return null;
+  }
+
+  const host = parsed.hostname.toLowerCase();
+  if (!ALLOWED_YT_HOSTS.has(host)) {
+    return null;
+  }
+
+  if (host === 'youtu.be' || host === 'www.youtu.be') {
+    const candidate = parsed.pathname.split('/').filter(Boolean)[0];
+    return candidate && VIDEO_ID_RE.test(candidate) ? candidate : null;
+  }
+
+  const vParam = parsed.searchParams.get('v');
+  if (vParam && VIDEO_ID_RE.test(vParam)) {
+    return vParam;
+  }
+
+  const segments = parsed.pathname.split('/').filter(Boolean);
+  if (segments.length >= 2 && ['shorts', 'live', 'embed', 'v'].includes(segments[0])) {
+    if (VIDEO_ID_RE.test(segments[1])) {
+      return segments[1];
+    }
+  }
+
+  return null;
+}
+
+export function normalizeYouTubeUrl(rawUrl) {
+  const videoId = extractYouTubeVideoId(rawUrl);
+  if (!videoId) return null;
+  return {
+    videoId,
+    url: `https://www.youtube.com/watch?v=${videoId}`,
+  };
+}
+
+export function getToolPaths() {
+  const ytdlp = resolveBinary('yt-dlp');
+  const ffmpeg = resolveBinary('ffmpeg');
+  const ffprobe = resolveBinary('ffprobe');
+  return { ytdlp, ffmpeg, ffprobe };
+}
+
+export async function checkToolStatus() {
+  const { ytdlp, ffmpeg, ffprobe } = getToolPaths();
+
+  const checkOne = async (bin, args) => {
+    try {
+      const { stdout } = await execFileAsync(bin, args, { timeout: 8000 });
+      const firstLine = stdout.split(/\r?\n/)[0]?.trim() || 'available';
+      return { available: true, path: bin, version: firstLine };
+    } catch (err) {
+      return { available: false, path: bin, error: err.message };
+    }
+  };
+
+  const [ytdlpStatus, ffmpegStatus, ffprobeStatus] = await Promise.all([
+    checkOne(ytdlp, ['--version']),
+    checkOne(ffmpeg, ['-version']),
+    checkOne(ffprobe, ['-version']),
+  ]);
+
+  return {
+    ytdlp: ytdlpStatus,
+    ffmpeg: ffmpegStatus,
+    ffprobe: ffprobeStatus,
+    node: { available: true, version: process.version, path: process.execPath },
+  };
+}
+
+function buildBaseYtDlpArgs() {
+  const { ffmpeg } = getToolPaths();
+  const args = [
+    '--no-warnings',
+    '--no-playlist',
+    '--js-runtimes',
+    `node:${process.execPath}`,
+  ];
+  if (path.isAbsolute(ffmpeg)) {
+    args.push('--ffmpeg-location', path.dirname(ffmpeg));
+  }
+  return args;
+}
+
+export async function fetchVideoInfo(rawUrl) {
+  const normalized = normalizeYouTubeUrl(rawUrl);
+  if (!normalized) {
+    throw new Error('Invalid YouTube URL');
+  }
+
+  const { ytdlp } = getToolPaths();
+  const args = [
+    ...buildBaseYtDlpArgs(),
+    '--dump-single-json',
+    '--skip-download',
+    normalized.url,
+  ];
+
+  const { stdout } = await execFileAsync(ytdlp, args, {
+    timeout: 30000,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+
+  const info = JSON.parse(stdout);
+  return {
+    videoId: info.id || normalized.videoId,
+    url: normalized.url,
+    title: info.title || 'Untitled Track',
+    artist: info.artist || info.uploader || info.channel || 'YouTube Audio',
+    duration: Math.round(Number(info.duration) || 0),
+    thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
+    channel: info.channel || info.uploader || '',
+  };
+}
+
+export async function searchYouTube(query, limit = 8) {
+  const cleanQuery = typeof query === 'string' ? query.trim() : '';
+  if (!cleanQuery) {
+    return [];
+  }
+
+  const boundedLimit = Math.max(1, Math.min(12, Number(limit) || 8));
+  const { ytdlp } = getToolPaths();
+  const args = [
+    '--no-warnings',
+    '--flat-playlist',
+    '--dump-single-json',
+    '--js-runtimes',
+    `node:${process.execPath}`,
+    `ytsearch${boundedLimit}:${cleanQuery}`,
+  ];
+
+  const { stdout } = await execFileAsync(ytdlp, args, {
+    timeout: 30000,
+    maxBuffer: 10 * 1024 * 1024,
+  });
+
+  const parsed = JSON.parse(stdout);
+  const entries = Array.isArray(parsed.entries) ? parsed.entries : [];
+
+  return entries
+    .filter((entry) => entry && entry.id)
+    .map((entry) => ({
+      videoId: entry.id,
+      url: `https://www.youtube.com/watch?v=${entry.id}`,
+      title: entry.title || 'Untitled',
+      artist: entry.channel || entry.uploader || 'YouTube',
+      duration: Math.round(Number(entry.duration) || 0),
+      thumbnail:
+        entry.thumbnails?.[entry.thumbnails.length - 1]?.url ||
+        `https://i.ytimg.com/vi/${entry.id}/hqdefault.jpg`,
+    }));
+}
+
+export async function probeAudioDuration(filePath) {
+  const { ffprobe } = getToolPaths();
+  try {
+    const { stdout } = await execFileAsync(
+      ffprobe,
+      [
+        '-v',
+        'error',
+        '-show_entries',
+        'format=duration',
+        '-of',
+        'default=noprint_wrappers=1:nokey=1',
+        filePath,
+      ],
+      { timeout: 10000 }
+    );
+    const val = Number(stdout.trim());
+    return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+  } catch {
+    return 0;
+  }
+}
+
+export async function convertYouTubeToMp3({
+  url,
+  title,
+  artist,
+  bitrate = 192,
+  onProgress = () => {},
+  signal,
+}) {
+  ensureStorageDirs();
+  const normalized = normalizeYouTubeUrl(url);
+  if (!normalized) {
+    throw new Error('Invalid YouTube URL');
+  }
+
+  const allowedBitrates = new Set([128, 192, 256, 320]);
+  const targetBitrate = allowedBitrates.has(Number(bitrate)) ? Number(bitrate) : 192;
+
+  onProgress({ stage: 'fetching_info', percent: 5, message: 'Fetching video metadata...' });
+  const info = await fetchVideoInfo(normalized.url);
+
+  const trackId = crypto.randomUUID();
+  const outputTemplate = path.join(AUDIO_DIR, `${trackId}.%(ext)s`);
+  const finalAudioPath = path.join(AUDIO_DIR, `${trackId}.mp3`);
+  const finalCoverPath = path.join(COVERS_DIR, `${trackId}.jpg`);
+
+  const finalTitle = (typeof title === 'string' && title.trim()) || info.title;
+  const finalArtist = (typeof artist === 'string' && artist.trim()) || info.artist;
+
+  const { ytdlp } = getToolPaths();
+  const args = [
+    ...buildBaseYtDlpArgs(),
+    '-f',
+    'bestaudio/best',
+    '-x',
+    '--audio-format',
+    'mp3',
+    '--audio-quality',
+    `${targetBitrate}K`,
+    '--write-thumbnail',
+    '--convert-thumbnails',
+    'jpg',
+    '--embed-thumbnail',
+    '--add-metadata',
+    '--newline',
+    '--progress',
+    '-o',
+    outputTemplate,
+    normalized.url,
+  ];
+
+  onProgress({ stage: 'downloading', percent: 10, message: 'Starting audio download...' });
+
+  let keepFinalMp3 = false;
+  try {
+    await runSpawnWithProgress(ytdlp, args, {
+      signal,
+      onLine: (line) => {
+        const downloadMatch = line.match(/\[download\]\s+(\d+(?:\.\d+)?)%/);
+        if (downloadMatch) {
+          const pct = Number(downloadMatch[1]);
+          const mapped = Math.min(78, Math.round(10 + pct * 0.68));
+          onProgress({
+            stage: 'downloading',
+            percent: mapped,
+            message: `Downloading audio (${pct.toFixed(1)}%)`,
+          });
+          return;
+        }
+
+        if (line.includes('[ExtractAudio]')) {
+          onProgress({
+            stage: 'converting',
+            percent: 84,
+            message: 'Converting audio to MP3...',
+          });
+          return;
+        }
+
+        if (line.includes('[EmbedThumbnail]') || line.includes('[Metadata]')) {
+          onProgress({
+            stage: 'tagging',
+            percent: 93,
+            message: 'Saving cover art and tags...',
+          });
+        }
+      },
+    });
+
+    // Ensure the MP3 exists
+    const initialStat = await fs.stat(finalAudioPath).catch(() => null);
+    if (!initialStat || !initialStat.isFile()) {
+      throw new Error('MP3 output file was not created by FFmpeg/yt-dlp');
+    }
+
+    await applyId3Metadata(finalAudioPath, {
+      title: sanitizeMetadataValue(finalTitle),
+      artist: sanitizeMetadataValue(finalArtist),
+    });
+
+    // Move thumbnail written by yt-dlp into COVERS_DIR if present, or fallback download
+    let coverFile = null;
+    const generatedCover = path.join(AUDIO_DIR, `${trackId}.jpg`);
+    const hasGeneratedCover = await fs
+      .stat(generatedCover)
+      .then((s) => s.isFile())
+      .catch(() => false);
+
+    if (hasGeneratedCover) {
+      await fs.rename(generatedCover, finalCoverPath);
+      coverFile = `${trackId}.jpg`;
+    } else if (info.thumbnail) {
+      const saved = await downloadCoverFallback(info.thumbnail, finalCoverPath);
+      if (saved) coverFile = `${trackId}.jpg`;
+    }
+
+    const audioStat = await fs.stat(finalAudioPath);
+    const measuredDuration = (await probeAudioDuration(finalAudioPath)) || info.duration || 0;
+    keepFinalMp3 = true;
+
+    onProgress({ stage: 'completed', percent: 100, message: 'Ready to play!' });
+
+    return {
+      id: trackId,
+      title: finalTitle,
+      artist: finalArtist,
+      album: 'YouTube MP3',
+      duration: measuredDuration,
+      bitrate: targetBitrate,
+      sizeBytes: audioStat.size,
+      fileName: `${trackId}.mp3`,
+      coverFile,
+      sourceUrl: normalized.url,
+      videoId: info.videoId,
+      favorite: false,
+      playCount: 0,
+      createdAt: new Date().toISOString(),
+    };
+  } finally {
+    await cleanupTempTrackFiles(trackId, keepFinalMp3);
+  }
+}
+
+async function applyId3Metadata(mp3Path, { title, artist }) {
+  const { ffmpeg } = getToolPaths();
+  const tmpOut = `${mp3Path}.tagged.mp3`;
+  try {
+    await execFileAsync(
+      ffmpeg,
+      [
+        '-y',
+        '-i',
+        mp3Path,
+        '-map',
+        '0',
+        '-c',
+        'copy',
+        '-id3v2_version',
+        '3',
+        '-metadata',
+        `title=${title}`,
+        '-metadata',
+        `artist=${artist}`,
+        '-metadata',
+        'album=YouTube MP3',
+        tmpOut,
+      ],
+      { timeout: 15000 }
+    );
+    await fs.rename(tmpOut, mp3Path);
+  } catch {
+    await fs.unlink(tmpOut).catch(() => {});
+  }
+}
+
+async function cleanupTempTrackFiles(trackId, keepFinalMp3) {
+  const dirEntries = await fs.readdir(AUDIO_DIR).catch(() => []);
+  for (const name of dirEntries) {
+    if (!name.startsWith(trackId)) continue;
+    if (keepFinalMp3 && name === `${trackId}.mp3`) continue;
+    await fs.unlink(path.join(AUDIO_DIR, name)).catch(() => {});
+  }
+}
+
+function sanitizeMetadataValue(val) {
+  return String(val || '')
+    .replace(/[\r\n]/g, ' ')
+    .trim()
+    .slice(0, 180);
+}
+
+async function downloadCoverFallback(url, destPath) {
+  try {
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
+    if (!res.ok) return false;
+    const buffer = Buffer.from(await res.arrayBuffer());
+    if (buffer.length < 100) return false;
+    await fs.writeFile(destPath, buffer);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function runSpawnWithProgress(bin, args, { onLine, signal }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(bin, args, { windowsHide: true });
+    let stderrChunks = '';
+    let buffer = '';
+
+    const abortHandler = () => {
+      child.kill();
+      reject(new Error('Conversion cancelled'));
+    };
+
+    if (signal) {
+      if (signal.aborted) {
+        child.kill();
+        reject(new Error('Conversion cancelled'));
+        return;
+      }
+      signal.addEventListener('abort', abortHandler, { once: true });
+    }
+
+    const handleText = (chunk) => {
+      buffer += chunk.toString('utf8');
+      const lines = buffer.split(/\r?\n|\r/);
+      buffer = lines.pop() ?? '';
+      for (const line of lines) {
+        if (line.trim()) onLine(line.trim());
+      }
+    };
+
+    child.stdout.on('data', handleText);
+    child.stderr.on('data', (chunk) => {
+      stderrChunks += chunk.toString('utf8');
+      handleText(chunk);
+    });
+
+    child.on('error', (err) => {
+      if (signal) signal.removeEventListener('abort', abortHandler);
+      reject(err);
+    });
+
+    child.on('close', (code) => {
+      if (signal) signal.removeEventListener('abort', abortHandler);
+      if (buffer.trim()) onLine(buffer.trim());
+      if (code === 0) {
+        resolve();
+      } else {
+        const lastErrorLine =
+          stderrChunks
+            .split(/\r?\n/)
+            .map((s) => s.trim())
+            .filter(Boolean)
+            .slice(-3)
+            .join(' | ') || `yt-dlp exited with code ${code}`;
+        reject(new Error(lastErrorLine));
+      }
+    });
+  });
+}

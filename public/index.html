@@ -1,0 +1,425 @@
+<!DOCTYPE html>
+<html lang="km">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#090B10" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="SoraSound" />
+    <title>សូរស័ព្ទ · SoraSound Music &amp; YT MP3</title>
+
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Kantumruy+Pro:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/styles.css" />
+  </head>
+  <body>
+    <div class="ambient-bg" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+    </div>
+
+    <div class="app-shell">
+      <header class="top-header">
+        <div class="brand">
+          <img src="/icons/icon.svg" alt="SoraSound" class="brand-logo" />
+          <div class="brand-text">
+            <h1 id="app-title">សូរស័ព្ទ</h1>
+            <p id="app-subtitle">ចាក់ចម្រៀងបិទអេក្រង់ &amp; បំប្លែង YouTube</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <span class="status-pill" id="bg-status-pill" title="Media Session API">
+            <span class="pulse-dot"></span>
+            <span id="bg-ready-text">បិទអេក្រង់នៅលឺ</span>
+          </span>
+          <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch Language">
+            KM / EN
+          </button>
+        </div>
+      </header>
+
+      <main class="main-content">
+        <!-- VIEW 1: LIBRARY -->
+        <section class="view active" id="view-library" aria-label="Music Library">
+          <div class="toolbar">
+            <div class="search-box">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <circle cx="11" cy="11" r="8" />
+                <path d="m21 21-4.3-4.3" />
+              </svg>
+              <input
+                type="search"
+                id="library-search"
+                placeholder="ស្វែងរកបទចម្រៀង ឬសិល្បករ..."
+                autocomplete="off"
+              />
+            </div>
+            <label class="btn btn-secondary upload-label" for="audio-upload-input">
+              <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="17 8 12 3 7 8" />
+                <line x1="12" y1="3" x2="12" y2="15" />
+              </svg>
+              <span id="upload-btn-text">បន្ថែម MP3</span>
+            </label>
+            <input
+              type="file"
+              id="audio-upload-input"
+              accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac"
+              multiple
+              hidden
+            />
+          </div>
+
+          <div class="filter-strip" id="filter-strip"></div>
+
+          <div class="track-list" id="track-list"></div>
+
+          <div class="empty-state hidden" id="library-empty">
+            <div class="empty-icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                <path d="M9 18V5l12-2v13" />
+                <circle cx="6" cy="18" r="3" />
+                <circle cx="18" cy="16" r="3" />
+              </svg>
+            </div>
+            <h2 id="empty-title">មិនទាន់មានបទចម្រៀងនៅឡើយទេ</h2>
+            <p id="empty-desc">
+              ចូលទៅកាន់ផ្ទាំង YouTube → MP3 ដើម្បីបំប្លែងវីដេអូ YouTube ជា MP3 ឬបន្ថែមឯកសារចម្រៀង។
+            </p>
+            <button type="button" class="btn btn-primary" id="empty-go-convert">
+              បំប្លែងពី YouTube ឥឡូវនេះ
+            </button>
+          </div>
+        </section>
+
+        <!-- VIEW 2: YOUTUBE TO MP3 CONVERTER -->
+        <section class="view" id="view-convert" aria-label="YouTube to MP3 Converter">
+          <div class="card hero-converter">
+            <div class="hero-copy">
+              <h2 id="converter-hero-title">បំប្លែងវីដេអូ YouTube ទៅជា MP3</h2>
+              <p id="converter-hero-desc">
+                បិទភ្ជាប់ Link YouTube ឬស្វែងរកឈ្មោះបទចម្រៀង ដើម្បីទាញយកជា MP3 គុណភាពខ្ពស់។
+              </p>
+            </div>
+
+            <form id="yt-convert-form" class="converter-form">
+              <label for="yt-url-input" class="field-label" id="yt-url-label">តំណរភ្ជាប់ YouTube (URL)</label>
+              <div class="url-row">
+                <input
+                  type="url"
+                  id="yt-url-input"
+                  placeholder="https://www.youtube.com/watch?v=... ឬ youtu.be/..."
+                  required
+                />
+                <button type="button" class="btn btn-ghost" id="yt-paste-btn">បិទភ្ជាប់</button>
+                <button type="button" class="btn btn-secondary" id="yt-preview-btn">មើលព័ត៌មាន</button>
+              </div>
+
+              <div class="quality-row">
+                <span class="field-label" id="quality-label">គុណភាព MP3</span>
+                <div class="quality-pills" role="radiogroup" aria-label="MP3 Bitrate">
+                  <button type="button" class="chip" data-bitrate="128">128 kbps</button>
+                  <button type="button" class="chip active" data-bitrate="192">192 kbps</button>
+                  <button type="button" class="chip" data-bitrate="320">320 kbps</button>
+                </div>
+              </div>
+
+              <!-- Preview Metadata Box -->
+              <div class="yt-preview-card hidden" id="yt-preview-card">
+                <img id="yt-preview-thumb" src="" alt="" />
+                <div class="yt-preview-fields">
+                  <div class="input-group">
+                    <label for="yt-custom-title" id="title-input-label">ចំណងជើងបទ</label>
+                    <input type="text" id="yt-custom-title" />
+                  </div>
+                  <div class="input-group">
+                    <label for="yt-custom-artist" id="artist-input-label">ឈ្មោះអ្នកច្រៀង / Channel</label>
+                    <input type="text" id="yt-custom-artist" />
+                  </div>
+                  <span class="duration-badge" id="yt-preview-duration">0:00</span>
+                </div>
+              </div>
+
+              <div class="convert-actions">
+                <button type="submit" class="btn btn-primary btn-lg" id="yt-submit-btn">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  <span id="convert-btn-text">បំប្លែងទៅជា MP3</span>
+                </button>
+              </div>
+            </form>
+
+            <!-- Active Conversion Jobs -->
+            <div class="jobs-container" id="jobs-container"></div>
+          </div>
+
+          <!-- Direct YouTube Search -->
+          <div class="card yt-search-card">
+            <label for="yt-search-input" class="field-label" id="yt-search-label">
+              ស្វែងរកបទចម្រៀងលើ YouTube ដោយផ្ទាល់
+            </label>
+            <form id="yt-search-form" class="url-row">
+              <input
+                type="search"
+                id="yt-search-input"
+                placeholder="វាយឈ្មោះបទចម្រៀង (ឧ. វណ្ណដា, ស៊ីន ស៊ីសាមុត, Lo-fi)..."
+              />
+              <button type="submit" class="btn btn-secondary" id="yt-search-btn">ស្វែងរក</button>
+            </form>
+            <div class="yt-search-results" id="yt-search-results"></div>
+          </div>
+        </section>
+
+        <!-- VIEW 3: PHONE & BACKGROUND SETUP -->
+        <section class="view" id="view-phone" aria-label="Phone and Background Setup">
+          <div class="phone-grid">
+            <div class="card qr-card">
+              <h2 id="phone-title">ប្រើលើទូរស័ព្ទ &amp; បិទអេក្រង់នៅតែលឺ</h2>
+              <p id="phone-desc">
+                ភ្ជាប់ទូរស័ព្ទជាមួយ Wi-Fi ដូចគ្នា ហើយស្កេន QR Code ឬវាយអាសយដ្ឋានខាងក្រោម៖
+              </p>
+
+              <div class="qr-box" id="qr-box">
+                <img id="lan-qr-img" src="" alt="QR Code" class="hidden" />
+              </div>
+
+              <div class="lan-links" id="lan-links"></div>
+
+              <div class="pwa-install-area">
+                <button type="button" class="btn btn-primary hidden" id="install-pwa-btn">
+                  ដំឡើងកម្មវិធីលើអេក្រង់ (Install App)
+                </button>
+                <p class="hint-text hidden" id="pwa-installed-msg"></p>
+              </div>
+            </div>
+
+            <div class="card guide-card">
+              <h3 id="bg-guide-title">គន្លឹះធ្វើឱ្យបិទអេក្រង់ទូរស័ព្ទនៅតែលឺមិនដាច់៖</h3>
+              <ul class="guide-list">
+                <li id="bg-guide-1"></li>
+                <li id="bg-guide-2"></li>
+                <li id="bg-guide-3"></li>
+                <li id="bg-guide-4"></li>
+              </ul>
+
+              <div class="divider"></div>
+              <h3 id="system-health-title">ស្ថានភាពប្រព័ន្ធ &amp; Tools</h3>
+              <div class="health-grid" id="health-grid"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+
+      <!-- MINI PLAYER -->
+      <div class="mini-player hidden" id="mini-player">
+        <div class="mini-progress-track">
+          <div class="mini-progress-fill" id="mini-progress-fill"></div>
+        </div>
+        <div class="mini-player-inner">
+          <button type="button" class="mini-info-btn" id="mini-open-sheet">
+            <img id="mini-cover" src="/icons/icon-192.png" alt="" />
+            <div class="mini-meta">
+              <strong id="mini-title">SoraSound</strong>
+              <span id="mini-artist">—</span>
+            </div>
+          </button>
+          <div class="mini-controls">
+            <button type="button" class="icon-btn" id="mini-prev-btn" aria-label="Previous">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+              </svg>
+            </button>
+            <button type="button" class="icon-btn play-circle" id="mini-play-btn" aria-label="Play or Pause">
+              <svg id="mini-play-icon" viewBox="0 0 24 24" fill="currentColor">
+                <path d="M8 5v14l11-7z" />
+              </svg>
+            </button>
+            <button type="button" class="icon-btn" id="mini-next-btn" aria-label="Next">
+              <svg viewBox="0 0 24 24" fill="currentColor">
+                <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+              </svg>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <!-- BOTTOM NAVIGATION -->
+      <nav class="bottom-nav" aria-label="Main Navigation">
+        <button type="button" class="nav-btn active" data-tab="library">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 18V5l12-2v13" />
+            <circle cx="6" cy="18" r="3" />
+            <circle cx="18" cy="16" r="3" />
+          </svg>
+          <span id="nav-library-text">បណ្ណាល័យ</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="convert">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="10" />
+            <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" />
+          </svg>
+          <span id="nav-convert-text">YouTube → MP3</span>
+        </button>
+        <button type="button" class="nav-btn" data-tab="phone">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
+            <line x1="12" y1="18" x2="12.01" y2="18" />
+          </svg>
+          <span id="nav-phone-text">ទូរស័ព្ទ</span>
+        </button>
+      </nav>
+    </div>
+
+    <!-- FULL SCREEN NOW PLAYING SHEET -->
+    <div class="now-playing-sheet" id="now-playing-sheet" aria-hidden="true">
+      <div class="sheet-header">
+        <button type="button" class="icon-btn" id="sheet-close-btn" aria-label="Minimize">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4">
+            <polyline points="6 9 12 15 18 9" />
+          </svg>
+        </button>
+        <div class="sheet-header-label">
+          <span id="sheet-now-playing-label">កំពុងចាក់</span>
+          <small id="sheet-media-session-badge"></small>
+        </div>
+        <button type="button" class="icon-btn" id="sheet-sleep-btn" aria-label="Sleep Timer">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z" />
+          </svg>
+          <span class="sleep-badge hidden" id="sleep-badge"></span>
+        </button>
+      </div>
+
+      <div class="sheet-body">
+        <div class="artwork-wrap">
+          <img id="sheet-cover" src="/icons/icon-512.png" alt="" />
+        </div>
+
+        <div class="sheet-track-row">
+          <div class="sheet-track-meta">
+            <h2 id="sheet-title">—</h2>
+            <p id="sheet-artist">—</p>
+          </div>
+          <div class="sheet-quick-actions">
+            <button type="button" class="icon-btn" id="sheet-fav-btn" aria-label="Favorite">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path
+                  d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"
+                />
+              </svg>
+            </button>
+            <button type="button" class="icon-btn" id="sheet-offline-btn" aria-label="Save Offline">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M12 17V3" />
+                <path d="m6 11 6 6 6-6" />
+                <path d="M19 21H5" />
+              </svg>
+            </button>
+            <a id="sheet-download-link" class="icon-btn" href="#" download aria-label="Download MP3">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                <polyline points="7 10 12 15 17 10" />
+                <line x1="12" y1="15" x2="12" y2="3" />
+              </svg>
+            </a>
+          </div>
+        </div>
+
+        <div class="scrubber-wrap">
+          <input type="range" id="seek-slider" min="0" max="100" value="0" step="0.1" />
+          <div class="time-row">
+            <span id="time-current">0:00</span>
+            <span id="time-total">0:00</span>
+          </div>
+        </div>
+
+        <div class="transport-controls">
+          <button type="button" class="icon-btn" id="shuffle-btn" aria-label="Shuffle">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="16 3 21 3 21 8" />
+              <line x1="4" y1="20" x2="21" y2="3" />
+              <polyline points="21 16 21 21 16 21" />
+              <line x1="15" y1="15" x2="21" y2="21" />
+              <line x1="4" y1="4" x2="9" y2="9" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn lg" id="sheet-prev-btn" aria-label="Previous">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M6 6h2v12H6zm3.5 6 8.5 6V6z" />
+            </svg>
+          </button>
+          <button type="button" class="play-btn-xl" id="sheet-play-btn" aria-label="Play or Pause">
+            <svg id="sheet-play-icon" viewBox="0 0 24 24" fill="currentColor">
+              <path d="M8 5v14l11-7z" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn lg" id="sheet-next-btn" aria-label="Next">
+            <svg viewBox="0 0 24 24" fill="currentColor">
+              <path d="M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z" />
+            </svg>
+          </button>
+          <button type="button" class="icon-btn" id="repeat-btn" aria-label="Repeat">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <polyline points="17 1 21 5 17 9" />
+              <path d="M3 11V9a4 4 0 0 1 4-4h14" />
+              <polyline points="7 23 3 19 7 15" />
+              <path d="M21 13v2a4 4 0 0 1-4 4H3" />
+            </svg>
+            <span class="repeat-one-dot hidden" id="repeat-one-dot">1</span>
+          </button>
+        </div>
+
+        <div class="sheet-extras">
+          <div class="speed-pills">
+            <span id="speed-label">ល្បឿន</span>
+            <button type="button" class="chip small" data-rate="0.85">0.85x</button>
+            <button type="button" class="chip small active" data-rate="1">1x</button>
+            <button type="button" class="chip small" data-rate="1.15">1.15x</button>
+            <button type="button" class="chip small" data-rate="1.25">1.25x</button>
+          </div>
+        </div>
+
+        <div class="queue-panel">
+          <h3 id="up-next-label">បទបន្ទាប់ (Queue)</h3>
+          <div class="queue-list" id="queue-list"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MODAL SHEET (SLEEP TIMER / TRACK ACTIONS / PLAYLIST PICKER) -->
+    <div class="modal-backdrop hidden" id="modal-backdrop">
+      <div class="modal-sheet" id="modal-sheet" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 id="modal-title">Options</h3>
+          <button type="button" class="icon-btn" id="modal-close-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+      </div>
+    </div>
+
+    <div class="toast-container" id="toast-container"></div>
+
+    <script type="module" src="/js/app.js"></script>
+  </body>
+</html>
