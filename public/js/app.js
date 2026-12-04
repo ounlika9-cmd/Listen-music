@@ -42,12 +42,10 @@ const els = {
   views: {
     library: document.getElementById('view-library'),
     convert: document.getElementById('view-convert'),
-    phone: document.getElementById('view-phone'),
   },
   navBtns: document.querySelectorAll('.nav-btn'),
   navLibraryText: document.getElementById('nav-library-text'),
   navConvertText: document.getElementById('nav-convert-text'),
-  navPhoneText: document.getElementById('nav-phone-text'),
 
   librarySearch: document.getElementById('library-search'),
   uploadBtnText: document.getElementById('upload-btn-text'),
@@ -89,19 +87,7 @@ const els = {
   ytSearchBtn: document.getElementById('yt-search-btn'),
   ytSearchResults: document.getElementById('yt-search-results'),
 
-  phoneTitle: document.getElementById('phone-title'),
-  phoneDesc: document.getElementById('phone-desc'),
-  lanQrImg: document.getElementById('lan-qr-img'),
-  lanLinks: document.getElementById('lan-links'),
   installPwaBtn: document.getElementById('install-pwa-btn'),
-  pwaInstalledMsg: document.getElementById('pwa-installed-msg'),
-  bgGuideTitle: document.getElementById('bg-guide-title'),
-  bgGuide1: document.getElementById('bg-guide-1'),
-  bgGuide2: document.getElementById('bg-guide-2'),
-  bgGuide3: document.getElementById('bg-guide-3'),
-  bgGuide4: document.getElementById('bg-guide-4'),
-  systemHealthTitle: document.getElementById('system-health-title'),
-  healthGrid: document.getElementById('health-grid'),
 
   miniPlayer: document.getElementById('mini-player'),
   miniProgressFill: document.getElementById('mini-progress-fill'),
@@ -296,7 +282,6 @@ function applyLanguage() {
 
   els.navLibraryText.textContent = t('tabLibrary');
   els.navConvertText.textContent = t('tabConvert');
-  els.navPhoneText.textContent = t('tabPhone');
 
   els.librarySearch.placeholder = t('searchPlaceholder');
   els.uploadBtnText.textContent = t('uploadBtn');
@@ -318,16 +303,9 @@ function applyLanguage() {
   els.ytSearchInput.placeholder = t('ytSearchPlaceholder');
   els.ytSearchBtn.textContent = t('ytSearchBtn');
 
-  els.phoneTitle.textContent = t('phoneTitle');
-  els.phoneDesc.textContent = t('phoneDesc');
-  els.installPwaBtn.textContent = t('installPwaBtn');
-  els.pwaInstalledMsg.textContent = t('pwaInstalled');
-  els.bgGuideTitle.textContent = t('bgGuideTitle');
-  els.bgGuide1.textContent = t('bgGuide1');
-  els.bgGuide2.textContent = t('bgGuide2');
-  els.bgGuide3.textContent = t('bgGuide3');
-  els.bgGuide4.textContent = t('bgGuide4');
-  els.systemHealthTitle.textContent = t('systemHealthTitle');
+  if (els.installPwaBtn) {
+    els.installPwaBtn.textContent = t('installPwaBtn');
+  }
 
   els.sheetNowPlayingLabel.textContent = t('nowPlaying');
   els.sheetMediaSessionBadge.textContent =
@@ -339,7 +317,7 @@ function applyLanguage() {
   renderOfflineBanner();
   renderTracks();
   renderJobs();
-  renderPhoneHealth();
+  updateRuntimeUI();
 }
 
 function switchTab(tab) {
@@ -349,9 +327,6 @@ function switchTab(tab) {
   }
   for (const btn of els.navBtns) {
     btn.classList.toggle('active', btn.dataset.tab === tab);
-  }
-  if (tab === 'phone') {
-    refreshHealth();
   }
 }
 
@@ -500,7 +475,6 @@ async function syncAllTracksOffline() {
   renderOfflineBanner();
   renderFilters();
   renderTracks();
-  renderPhoneHealth();
   updateNowPlayingUI();
 
   if (state.needsOfflineResync && navigator.onLine !== false) {
@@ -1024,75 +998,23 @@ async function handleYouTubeSearch(e) {
   }
 }
 
-/* PHONE & HEALTH TAB */
+/* RUNTIME HEALTH & PWA INSTALL */
 async function refreshHealth() {
   try {
     state.health = await apiJson('/api/health');
-    renderPhoneHealth();
+    updateRuntimeUI();
   } catch {
     // Ignore when offline
   }
 }
 
-function renderPhoneHealth() {
+function updateRuntimeUI() {
   const health = state.health;
-  els.lanLinks.innerHTML = '';
-  els.healthGrid.innerHTML = '';
-
-  if (health?.qrDataUrl) {
-    els.lanQrImg.src = health.qrDataUrl;
-    els.lanQrImg.classList.remove('hidden');
-  }
-
-  const urls = health?.lanUrls?.length ? health.lanUrls : [window.location.origin];
-  for (const url of urls) {
-    const row = el('div', { className: 'lan-url-row' }, [
-      el('span', { textContent: url }),
-      el('button', {
-        type: 'button',
-        className: 'chip small',
-        textContent: 'Copy',
-        onClick: async () => {
-          await navigator.clipboard?.writeText(url).catch(() => {});
-          showToast(t('toastCopiedUrl'));
-        },
-      }),
-    ]);
-    els.lanLinks.appendChild(row);
-  }
-
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
-  els.pwaInstalledMsg.classList.toggle('hidden', !isStandalone);
-  els.installPwaBtn.classList.toggle('hidden', isStandalone || !state.deferredInstallPrompt);
-
-  const items = [
-    {
-      name: t('cloudLabel'),
-      ok: Boolean(health?.cloud?.enabled),
-      detail: health?.cloud?.enabled ? t('cloudConnected') : t('cloudLocal'),
-    },
-    {
-      name: 'yt-dlp',
-      ok: health?.tools?.ytdlp?.available,
-      detail: health?.tools?.ytdlp?.version || (health?.vercel ? 'Local PC / Docker only' : 'Not detected'),
-    },
-    {
-      name: 'FFmpeg',
-      ok: health?.tools?.ffmpeg?.available,
-      detail: health?.tools?.ffmpeg?.available ? 'Ready' : (health?.vercel ? 'Local PC / Docker only' : 'Not detected'),
-    },
-    {
-      name: 'Media Session API',
-      ok: 'mediaSession' in navigator,
-      detail: 'mediaSession' in navigator ? 'Supported' : 'Unsupported',
-    },
-    {
-      name: t('offlineStorageLabel'),
-      ok: true,
-      detail: `${state.offlineIds.size} ${t('tracksCount')} (${formatBytes(state.offlineBytes)})`,
-    },
-  ];
+  if (els.installPwaBtn) {
+    els.installPwaBtn.classList.toggle('hidden', isStandalone || !state.deferredInstallPrompt);
+  }
 
   const existingBanner = document.getElementById('vercel-converter-banner');
   if (health && !health.converterSupported) {
@@ -1109,18 +1031,6 @@ function renderPhoneHealth() {
     }
   } else if (existingBanner) {
     existingBanner.remove();
-  }
-
-  for (const item of items) {
-    els.healthGrid.appendChild(
-      el('div', { className: 'health-item' }, [
-        el('strong', { textContent: item.name }),
-        el('span', {
-          className: item.ok ? 'ok-text' : 'err-text',
-          textContent: item.detail,
-        }),
-      ])
-    );
   }
 }
 
@@ -1367,15 +1277,15 @@ function bindEvents() {
   window.addEventListener('beforeinstallprompt', (e) => {
     e.preventDefault();
     state.deferredInstallPrompt = e;
-    renderPhoneHealth();
+    updateRuntimeUI();
   });
 
-  els.installPwaBtn.addEventListener('click', async () => {
+  els.installPwaBtn?.addEventListener('click', async () => {
     if (!state.deferredInstallPrompt) return;
     state.deferredInstallPrompt.prompt();
     await state.deferredInstallPrompt.userChoice;
     state.deferredInstallPrompt = null;
-    renderPhoneHealth();
+    updateRuntimeUI();
   });
 
   player.addEventListener('trackchange', () => {

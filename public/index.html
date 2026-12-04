@@ -40,6 +40,9 @@
           </div>
         </div>
         <div class="header-actions">
+          <button type="button" class="lang-toggle hidden" id="install-pwa-btn">
+            Install App
+          </button>
           <span class="status-pill" id="bg-status-pill" title="Media Session API">
             <span class="pulse-dot"></span>
             <span id="bg-ready-text">បិទអេក្រង់នៅលឺ</span>
@@ -195,45 +198,6 @@
             <div class="yt-search-results" id="yt-search-results"></div>
           </div>
         </section>
-
-        <!-- VIEW 3: PHONE & BACKGROUND SETUP -->
-        <section class="view" id="view-phone" aria-label="Phone and Background Setup">
-          <div class="phone-grid">
-            <div class="card qr-card">
-              <h2 id="phone-title">ប្រើលើទូរស័ព្ទ &amp; បិទអេក្រង់នៅតែលឺ</h2>
-              <p id="phone-desc">
-                ភ្ជាប់ទូរស័ព្ទជាមួយ Wi-Fi ដូចគ្នា ហើយស្កេន QR Code ឬវាយអាសយដ្ឋានខាងក្រោម៖
-              </p>
-
-              <div class="qr-box" id="qr-box">
-                <img id="lan-qr-img" src="" alt="QR Code" class="hidden" />
-              </div>
-
-              <div class="lan-links" id="lan-links"></div>
-
-              <div class="pwa-install-area">
-                <button type="button" class="btn btn-primary hidden" id="install-pwa-btn">
-                  ដំឡើងកម្មវិធីលើអេក្រង់ (Install App)
-                </button>
-                <p class="hint-text hidden" id="pwa-installed-msg"></p>
-              </div>
-            </div>
-
-            <div class="card guide-card">
-              <h3 id="bg-guide-title">គន្លឹះធ្វើឱ្យបិទអេក្រង់ទូរស័ព្ទនៅតែលឺមិនដាច់៖</h3>
-              <ul class="guide-list">
-                <li id="bg-guide-1"></li>
-                <li id="bg-guide-2"></li>
-                <li id="bg-guide-3"></li>
-                <li id="bg-guide-4"></li>
-              </ul>
-
-              <div class="divider"></div>
-              <h3 id="system-health-title">ស្ថានភាពប្រព័ន្ធ &amp; Tools</h3>
-              <div class="health-grid" id="health-grid"></div>
-            </div>
-          </div>
-        </section>
       </main>
 
       <!-- MINI PLAYER -->
@@ -285,13 +249,6 @@
             <polygon points="10 8 16 12 10 16 10 8" fill="currentColor" />
           </svg>
           <span id="nav-convert-text">YouTube → MP3</span>
-        </button>
-        <button type="button" class="nav-btn" data-tab="phone">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <rect x="5" y="2" width="14" height="20" rx="2" ry="2" />
-            <line x1="12" y1="18" x2="12.01" y2="18" />
-          </svg>
-          <span id="nav-phone-text">ទូរស័ព្ទ</span>
         </button>
       </nav>
     </div>
