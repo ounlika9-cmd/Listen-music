@@ -1,0 +1,8 @@
+node_modules
+storage
+.env
+.env.*
+!.env.example
+.git
+.vercel
+*.log

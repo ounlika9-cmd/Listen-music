@@ -4,6 +4,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import express from 'express';
 
 // Force local storage isolation during automated tests even when .env has Supabase configured
 process.env.SORASOUND_DISABLE_ENV = '1';
@@ -11,6 +12,8 @@ delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_PUBLISHABLE_KEY;
 delete process.env.SUPABASE_SECRET_KEY;
 delete process.env.APP_PASSCODE;
+delete process.env.VERCEL;
+delete process.env.CONVERTER_API_URL;
 
 const { TEMP_DIR, ensureStorageDirs, resolveBinary } = await import('../server/config.js');
 const { createApp } = await import('../server/index.js');
@@ -230,4 +233,130 @@ test('HTTP API health, upload, range streaming, playlists, and passcode protecti
     headers: { 'x-app-passcode': '2026' },
   });
   assert.equal(delRes.status, 200);
+});
+
+test('Vercel runtime proxies converter endpoints when CONVERTER_API_URL is configured', async (t) => {
+  ensureStorageDirs();
+
+  let receivedConvertHeaders = null;
+  let receivedConvertBody = null;
+  const mockRemoteApp = express();
+  mockRemoteApp.use(express.json());
+  mockRemoteApp.get('/api/health', (_req, res) => {
+    res.json({
+      ok: true,
+      converterSupported: true,
+      tools: { ytdlp: { available: true }, ffmpeg: { available: true } },
+    });
+  });
+  mockRemoteApp.get('/api/youtube/search', (req, res) => {
+    res.json({ results: [{ id: 'vid1', title: `Match: ${req.query.q}` }] });
+  });
+  mockRemoteApp.post('/api/youtube/info', (req, res) => {
+    res.json({ info: { url: req.body.url, title: 'Preview Song', artist: 'Artist A', duration: 200 } });
+  });
+  mockRemoteApp.post('/api/youtube/convert', (req, res) => {
+    receivedConvertHeaders = req.headers;
+    receivedConvertBody = req.body;
+    res.status(202).json({ job: { id: 'job-proxy-1', status: 'queued', percent: 5 } });
+  });
+  mockRemoteApp.get('/api/youtube/jobs/:jobId', (req, res) => {
+    res.json({
+      job: {
+        id: req.params.jobId,
+        status: 'completed',
+        stage: 'completed',
+        percent: 100,
+        track: { id: 'track-proxy-1', title: 'Converted Song', artist: 'Artist A' },
+      },
+    });
+  });
+  mockRemoteApp.post('/api/youtube/jobs/:jobId/cancel', (_req, res) => {
+    res.json({ cancelled: true });
+  });
+
+  const remoteServer = await new Promise((resolve) => {
+    const s = mockRemoteApp.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const mainApp = await createApp();
+  const mainServer = await new Promise((resolve) => {
+    const s = mainApp.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  t.after(() => {
+    delete process.env.VERCEL;
+    delete process.env.CONVERTER_API_URL;
+    delete process.env.APP_PASSCODE;
+    remoteServer.close();
+    mainServer.close();
+  });
+
+  const remoteUrl = `http://127.0.0.1:${remoteServer.address().port}`;
+  const mainUrl = `http://127.0.0.1:${mainServer.address().port}`;
+
+  // 1. Without CONVERTER_API_URL on Vercel, returns 501 cleanly
+  process.env.VERCEL = '1';
+  delete process.env.CONVERTER_API_URL;
+
+  const noProxyHealth = await (await fetch(`${mainUrl}/api/health`)).json();
+  assert.equal(noProxyHealth.vercel, true);
+  assert.equal(noProxyHealth.converterSupported, false);
+  assert.equal(noProxyHealth.converterRemote, false);
+
+  const noProxyConvert = await fetch(`${mainUrl}/api/youtube/convert`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }),
+  });
+  assert.equal(noProxyConvert.status, 501);
+
+  // 2. With CONVERTER_API_URL set, health and converter routes proxy to Docker/remote converter
+  process.env.CONVERTER_API_URL = remoteUrl;
+  process.env.APP_PASSCODE = '9999';
+
+  const proxyHealth = await (await fetch(`${mainUrl}/api/health`)).json();
+  assert.equal(proxyHealth.vercel, true);
+  assert.equal(proxyHealth.converterRemote, true);
+  assert.equal(proxyHealth.converterRemoteReachable, true);
+  assert.equal(proxyHealth.converterSupported, true);
+
+  const searchRes = await fetch(`${mainUrl}/api/youtube/search?q=pich`);
+  assert.equal(searchRes.status, 200);
+  const searchJson = await searchRes.json();
+  assert.equal(searchJson.results[0].title, 'Match: pich');
+
+  const infoRes = await fetch(`${mainUrl}/api/youtube/info`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' }),
+  });
+  assert.equal(infoRes.status, 200);
+  const infoJson = await infoRes.json();
+  assert.equal(infoJson.info.title, 'Preview Song');
+
+  const convertRes = await fetch(`${mainUrl}/api/youtube/convert`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'x-app-passcode': '9999' },
+    body: JSON.stringify({ url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ', bitrate: 192 }),
+  });
+  assert.equal(convertRes.status, 202);
+  const convertJson = await convertRes.json();
+  assert.equal(convertJson.job.id, 'job-proxy-1');
+  assert.equal(receivedConvertHeaders['x-app-passcode'], '9999');
+  assert.equal(receivedConvertHeaders['x-sorasound-proxied'], '1');
+  assert.equal(receivedConvertBody.bitrate, 192);
+
+  const jobRes = await fetch(`${mainUrl}/api/youtube/jobs/job-proxy-1`);
+  assert.equal(jobRes.status, 200);
+  const jobJson = await jobRes.json();
+  assert.equal(jobJson.job.status, 'completed');
+  assert.equal(jobJson.job.track.id, 'track-proxy-1');
+
+  const cancelRes = await fetch(`${mainUrl}/api/youtube/jobs/job-proxy-1/cancel`, {
+    method: 'POST',
+    headers: { 'x-app-passcode': '9999' },
+  });
+  assert.equal(cancelRes.status, 200);
+  const cancelJson = await cancelRes.json();
+  assert.equal(cancelJson.cancelled, true);
 });

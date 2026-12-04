@@ -894,24 +894,144 @@ async function startConversion({ url, title, artist }) {
   }
 }
 
-function subscribeToJob(jobId) {
-  const source = new EventSource(`/api/youtube/jobs/${encodeURIComponent(jobId)}/events`);
-  source.onmessage = async (event) => {
-    const job = JSON.parse(event.data);
-    state.jobs.set(job.id, job);
+const handledCompletedJobs = new Set();
+
+function mergeJobState(nextJob) {
+  const prev = state.jobs.get(nextJob.id);
+  const merged = {
+    ...nextJob,
+    savingOffline: prev?.savingOffline || false,
+    savedOffline: prev?.savedOffline || (nextJob.track ? state.offlineIds.has(nextJob.track.id) : false),
+  };
+  state.jobs.set(merged.id, merged);
+  renderJobs();
+  return merged;
+}
+
+async function handleCompletedJob(job) {
+  if (handledCompletedJobs.has(job.id)) return;
+  handledCompletedJobs.add(job.id);
+
+  if (job.track) {
+    const idx = state.tracks.findIndex((tr) => tr.id === job.track.id);
+    if (idx !== -1) {
+      state.tracks[idx] = job.track;
+    } else {
+      state.tracks.unshift(job.track);
+    }
+    saveLibraryCache(state.tracks, state.playlists);
+
+    const trackedJob = state.jobs.get(job.id) || job;
+    trackedJob.savingOffline = true;
     renderJobs();
 
-    if (job.status === 'completed') {
-      source.close();
+    try {
+      await saveTrackOffline(job.track);
+      state.offlineIds.add(job.track.id);
+      trackedJob.savingOffline = false;
+      trackedJob.savedOffline = true;
+      await refreshOfflineSummary();
+      renderFilters();
+      renderOfflineBanner();
+      renderTracks();
+      renderJobs();
+      showToast(t('toastConvertedOffline'));
+    } catch {
+      trackedJob.savingOffline = false;
+      renderJobs();
       showToast(t('toastConverted'));
-      await refreshLibrary();
-    } else if (job.status === 'failed') {
+    }
+  } else {
+    showToast(t('toastConverted'));
+  }
+
+  await refreshLibrary();
+  if (job.track && !state.tracks.some((tr) => tr.id === job.track.id)) {
+    state.tracks.unshift(job.track);
+    saveLibraryCache(state.tracks, state.playlists);
+    renderFilters();
+    renderOfflineBanner();
+    renderTracks();
+  }
+}
+
+function subscribeToJob(jobId) {
+  let stopped = false;
+  let source = null;
+  let pollTimer = null;
+  let pollInFlight = false;
+  let pollErrors = 0;
+
+  const stopMonitoring = () => {
+    stopped = true;
+    if (source) {
       source.close();
+      source = null;
+    }
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
     }
   };
-  source.onerror = () => {
-    source.close();
+
+  const processUpdate = async (rawJob) => {
+    if (stopped || !rawJob) return;
+    const job = mergeJobState(rawJob);
+    if (job.status === 'completed') {
+      stopMonitoring();
+      await handleCompletedJob(job);
+    } else if (job.status === 'failed') {
+      stopMonitoring();
+    }
   };
+
+  const startPolling = () => {
+    if (stopped || pollTimer) return;
+    const pollOnce = async () => {
+      if (stopped || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        const { job } = await apiJson(`/api/youtube/jobs/${encodeURIComponent(jobId)}`);
+        pollErrors = 0;
+        await processUpdate(job);
+      } catch {
+        pollErrors += 1;
+        if (pollErrors >= 8) {
+          stopMonitoring();
+        }
+      } finally {
+        pollInFlight = false;
+      }
+    };
+    pollOnce();
+    pollTimer = setInterval(pollOnce, 1500);
+  };
+
+  if (typeof EventSource !== 'undefined') {
+    source = new EventSource(`/api/youtube/jobs/${encodeURIComponent(jobId)}/events`);
+    source.onmessage = (event) => {
+      try {
+        const job = JSON.parse(event.data);
+        processUpdate(job);
+      } catch {
+        // Ignore malformed frame
+      }
+    };
+    source.onerror = () => {
+      if (source) {
+        source.close();
+        source = null;
+      }
+      startPolling();
+    };
+  } else {
+    startPolling();
+  }
+
+  // Vercel serverless proxy functions can close SSE streams early; keep polling active.
+  if (state.health?.vercel || state.health?.converterRemote) {
+    startPolling();
+  }
 }
 
 function renderJobs() {
@@ -919,6 +1039,34 @@ function renderJobs() {
   const jobs = [...state.jobs.values()].reverse();
   for (const job of jobs) {
     const stageText = t(`stage_${job.stage}`) || job.message;
+    const isSavedOffline = Boolean(
+      job.savedOffline || (job.track && state.offlineIds.has(job.track.id))
+    );
+    const statusChildren = [
+      el('div', {
+        style: 'font-size:0.78rem;color:#98a2b3;margin-top:6px;',
+        textContent: job.status === 'failed' ? job.error || stageText : stageText,
+      }),
+    ];
+
+    if (job.status === 'completed' && job.track) {
+      if (job.savingOffline) {
+        statusChildren.push(
+          el('div', {
+            style: 'font-size:0.78rem;color:#fbbf24;margin-top:4px;',
+            textContent: t('savingOfflineNow'),
+          })
+        );
+      } else if (isSavedOffline) {
+        statusChildren.push(
+          el('div', {
+            style: 'font-size:0.78rem;color:#34d399;font-weight:600;margin-top:4px;',
+            textContent: t('addedToOffline'),
+          })
+        );
+      }
+    }
+
     const card = el('div', { className: 'job-card' }, [
       el('div', { className: 'job-head' }, [
         el('strong', { textContent: job.track?.title || stageText }),
@@ -930,10 +1078,7 @@ function renderJobs() {
           style: `width: ${Math.max(3, job.percent || 0)}%`,
         }),
       ]),
-      el('div', {
-        style: 'font-size:0.78rem;color:#98a2b3;margin-top:6px;',
-        textContent: job.status === 'failed' ? job.error || stageText : stageText,
-      }),
+      ...statusChildren,
     ]);
 
     const actions = el('div', { className: 'job-actions' });
@@ -963,8 +1108,21 @@ function renderJobs() {
         })
       );
       actions.appendChild(
-        el('a', {
+        el('button', {
+          type: 'button',
           className: 'btn btn-secondary',
+          textContent: t('openOfflinePlaylistBtn'),
+          onClick: () => {
+            state.activeFilter = 'offline';
+            renderFilters();
+            renderTracks();
+            switchTab('library');
+          },
+        })
+      );
+      actions.appendChild(
+        el('a', {
+          className: 'btn btn-ghost',
           href: `/api/stream/${encodeURIComponent(job.track.id)}?download=1`,
           download: `${job.track.title}.mp3`,
           textContent: t('downloadMp3'),
@@ -1052,16 +1210,19 @@ function updateRuntimeUI() {
 
   const existingBanner = document.getElementById('vercel-converter-banner');
   if (health && !health.converterSupported) {
+    const noticeText = health.converterRemote
+      ? t('remoteConverterWaking')
+      : t('vercelConverterNotice');
     if (!existingBanner) {
       const banner = el('div', {
         id: 'vercel-converter-banner',
         className: 'job-card',
         style: 'margin-bottom:14px;border-color:rgba(245,158,11,0.45);color:#fcd34d;font-size:0.84rem;',
-        textContent: t('vercelConverterNotice'),
+        textContent: noticeText,
       });
       els.views.convert.insertBefore(banner, els.views.convert.firstChild);
     } else {
-      existingBanner.textContent = t('vercelConverterNotice');
+      existingBanner.textContent = noticeText;
     }
   } else if (existingBanner) {
     existingBanner.remove();

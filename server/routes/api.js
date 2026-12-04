@@ -8,12 +8,13 @@ import QRCode from 'qrcode';
 import {
   AUDIO_DIR,
   COVERS_DIR,
-  IS_VERCEL,
   PORT,
   PUBLIC_DIR,
   ensureStorageDirs,
   getAppPasscode,
+  getConverterApiUrl,
   getLanUrls,
+  isVercelRuntime,
 } from '../config.js';
 import { jobManager } from '../jobManager.js';
 import {
@@ -105,6 +106,58 @@ function requireWritePasscode(req, res, next) {
   });
 }
 
+function getProxyConverterBase(req) {
+  if (!isVercelRuntime()) return '';
+  if (req?.headers?.['x-sorasound-proxied'] === '1') return '';
+  return getConverterApiUrl();
+}
+
+function buildRemoteHeaders(req, includeJson = false) {
+  const headers = {
+    Accept: 'application/json',
+    'x-sorasound-proxied': '1',
+  };
+  if (includeJson) {
+    headers['Content-Type'] = 'application/json';
+  }
+  const passcode = req?.headers?.['x-app-passcode'];
+  if (typeof passcode === 'string' && passcode) {
+    headers['x-app-passcode'] = passcode;
+  }
+  return headers;
+}
+
+async function proxyConverterJson(req, res, remotePath, { method = 'GET', body, timeoutMs = 30000 } = {}) {
+  const baseUrl = getProxyConverterBase(req);
+  if (!baseUrl) return false;
+
+  try {
+    const upstream = await fetch(`${baseUrl}${remotePath}`, {
+      method,
+      headers: buildRemoteHeaders(req, body !== undefined),
+      ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    const text = await upstream.text();
+    let payload = {};
+    if (text) {
+      try {
+        payload = JSON.parse(text);
+      } catch {
+        payload = { error: text };
+      }
+    }
+    res.status(upstream.status).json(payload);
+  } catch (err) {
+    res.status(502).json({
+      error: err?.name === 'TimeoutError'
+        ? 'Remote converter server timed out. Please try again in a moment.'
+        : 'Remote converter server is unreachable.',
+    });
+  }
+  return true;
+}
+
 export function createApiRouter() {
   const router = express.Router();
 
@@ -130,9 +183,38 @@ export function createApiRouter() {
     res.json({ ok: true, passcodeRequired: true });
   });
 
-  router.get('/health', async (_req, res) => {
-    const tools = await checkToolStatus();
-    const lanUrls = IS_VERCEL ? [] : getLanUrls(PORT);
+  router.get('/health', async (req, res) => {
+    const vercel = isVercelRuntime();
+    const proxyBase = getProxyConverterBase(req);
+    const localTools = await checkToolStatus();
+    let tools = localTools;
+    let converterSupported = !vercel && localTools.ytdlp.available && localTools.ffmpeg.available;
+    let converterRemote = false;
+    let converterRemoteReachable = false;
+
+    if (proxyBase) {
+      converterRemote = true;
+      try {
+        const upstream = await fetch(`${proxyBase}/api/health`, {
+          headers: buildRemoteHeaders(req),
+          signal: AbortSignal.timeout(4000),
+        });
+        if (upstream.ok) {
+          const remote = await upstream.json().catch(() => null);
+          if (remote?.tools) {
+            tools = remote.tools;
+          }
+          converterRemoteReachable = true;
+          converterSupported = Boolean(
+            remote?.converterSupported ?? (tools.ytdlp?.available && tools.ffmpeg?.available)
+          );
+        }
+      } catch {
+        converterRemoteReachable = false;
+      }
+    }
+
+    const lanUrls = vercel ? [] : getLanUrls(PORT);
     let qrDataUrl = null;
     if (lanUrls[0]) {
       qrDataUrl = await QRCode.toDataURL(lanUrls[0], {
@@ -145,8 +227,10 @@ export function createApiRouter() {
     res.json({
       ok: true,
       port: PORT,
-      vercel: IS_VERCEL,
-      converterSupported: !IS_VERCEL && tools.ytdlp.available && tools.ffmpeg.available,
+      vercel,
+      converterSupported,
+      converterRemote,
+      converterRemoteReachable,
       passcodeRequired: Boolean(getAppPasscode()),
       cloud: {
         enabled: isSupabaseConfigured(),
@@ -379,9 +463,13 @@ export function createApiRouter() {
   });
 
   router.post('/youtube/info', async (req, res) => {
-    if (IS_VERCEL) {
+    if (await proxyConverterJson(req, res, '/api/youtube/info', { method: 'POST', body: req.body || {}, timeoutMs: 25000 })) {
+      return;
+    }
+
+    if (isVercelRuntime()) {
       res.status(501).json({
-        error: 'YouTube converter is disabled in Vercel serverless mode. Run on PC or Docker.',
+        error: 'YouTube converter requires CONVERTER_API_URL (Docker/Render) or local PC server.',
       });
       return;
     }
@@ -401,14 +489,23 @@ export function createApiRouter() {
   });
 
   router.get('/youtube/search', async (req, res) => {
-    if (IS_VERCEL) {
+    const q = String(req.query.q || '').trim();
+    if (
+      await proxyConverterJson(req, res, `/api/youtube/search?q=${encodeURIComponent(q)}`, {
+        method: 'GET',
+        timeoutMs: 20000,
+      })
+    ) {
+      return;
+    }
+
+    if (isVercelRuntime()) {
       res.status(501).json({
-        error: 'YouTube search is disabled in Vercel serverless mode. Run on PC or Docker.',
+        error: 'YouTube search requires CONVERTER_API_URL (Docker/Render) or local PC server.',
       });
       return;
     }
 
-    const q = String(req.query.q || '').trim();
     if (!q) {
       res.json({ results: [] });
       return;
@@ -421,10 +518,14 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/youtube/convert', requireWritePasscode, (req, res) => {
-    if (IS_VERCEL) {
+  router.post('/youtube/convert', requireWritePasscode, async (req, res) => {
+    if (await proxyConverterJson(req, res, '/api/youtube/convert', { method: 'POST', body: req.body || {}, timeoutMs: 25000 })) {
+      return;
+    }
+
+    if (isVercelRuntime()) {
       res.status(501).json({
-        error: 'YouTube converter requires the local PC or Docker server (yt-dlp + FFmpeg).',
+        error: 'YouTube converter requires CONVERTER_API_URL (Docker/Render/Cloudflare Tunnel) or PC server.',
       });
       return;
     }
@@ -445,7 +546,23 @@ export function createApiRouter() {
     res.status(202).json({ job });
   });
 
-  router.get('/youtube/jobs/:jobId', (req, res) => {
+  router.get('/youtube/jobs/:jobId', async (req, res) => {
+    if (
+      await proxyConverterJson(
+        req,
+        res,
+        `/api/youtube/jobs/${encodeURIComponent(req.params.jobId)}`,
+        { method: 'GET', timeoutMs: 15000 }
+      )
+    ) {
+      return;
+    }
+
+    if (isVercelRuntime()) {
+      res.status(501).json({ error: 'Converter proxy is not configured on Vercel.' });
+      return;
+    }
+
     const job = jobManager.getPublicJob(req.params.jobId);
     if (!job) {
       res.status(404).json({ error: 'Job not found' });
@@ -454,12 +571,67 @@ export function createApiRouter() {
     res.json({ job });
   });
 
-  router.post('/youtube/jobs/:jobId/cancel', requireWritePasscode, (req, res) => {
+  router.post('/youtube/jobs/:jobId/cancel', requireWritePasscode, async (req, res) => {
+    if (
+      await proxyConverterJson(
+        req,
+        res,
+        `/api/youtube/jobs/${encodeURIComponent(req.params.jobId)}/cancel`,
+        { method: 'POST', body: {}, timeoutMs: 15000 }
+      )
+    ) {
+      return;
+    }
+
+    if (isVercelRuntime()) {
+      res.status(501).json({ error: 'Converter proxy is not configured on Vercel.' });
+      return;
+    }
+
     const cancelled = jobManager.cancelJob(req.params.jobId);
     res.json({ cancelled });
   });
 
-  router.get('/youtube/jobs/:jobId/events', (req, res) => {
+  router.get('/youtube/jobs/:jobId/events', async (req, res) => {
+    const proxyBase = getProxyConverterBase(req);
+    if (proxyBase) {
+      const controller = new AbortController();
+      req.on('close', () => controller.abort());
+      try {
+        const upstream = await fetch(
+          `${proxyBase}/api/youtube/jobs/${encodeURIComponent(req.params.jobId)}/events`,
+          {
+            headers: {
+              Accept: 'text/event-stream',
+              'x-sorasound-proxied': '1',
+            },
+            signal: controller.signal,
+          }
+        );
+        if (!upstream.ok || !upstream.body) {
+          res.status(upstream.status).end();
+          return;
+        }
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('Cache-Control', 'no-cache');
+        res.setHeader('Connection', 'keep-alive');
+        res.flushHeaders?.();
+
+        const reader = upstream.body.getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          res.write(Buffer.from(value));
+        }
+        res.end();
+      } catch {
+        if (!res.writableEnded) {
+          res.end();
+        }
+      }
+      return;
+    }
+
     const job = jobManager.getPublicJob(req.params.jobId);
     if (!job) {
       res.status(404).json({ error: 'Job not found' });

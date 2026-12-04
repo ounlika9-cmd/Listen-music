@@ -18,6 +18,10 @@ if (process.env.SORASOUND_DISABLE_ENV !== '1' && fs.existsSync(envPath)) {
 }
 
 export const IS_VERCEL = process.env.VERCEL === '1';
+
+export function isVercelRuntime() {
+  return process.env.VERCEL === '1';
+}
 export const PUBLIC_DIR = path.join(ROOT_DIR, 'public');
 export const STORAGE_DIR = IS_VERCEL
   ? path.join(os.tmpdir(), 'sorasound-storage')
@@ -40,6 +44,20 @@ export function getSupabaseConfig() {
 
 export function getAppPasscode() {
   return (process.env.APP_PASSCODE || '').trim();
+}
+
+export function getConverterApiUrl() {
+  const raw = (process.env.CONVERTER_API_URL || '').trim().replace(/\/+$/, '');
+  if (!raw) return '';
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+      return parsed.origin + parsed.pathname.replace(/\/+$/, '');
+    }
+  } catch {
+    return '';
+  }
+  return '';
 }
 
 export function ensureStorageDirs() {
