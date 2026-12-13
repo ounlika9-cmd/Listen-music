@@ -1436,7 +1436,7 @@ function renderLyrics() {
   updateActiveLyricLine();
 }
 
-function updateActiveLyricLine() {
+function updateActiveLyricLine({ forceScroll = false } = {}) {
   if (!state.parsedLyrics.synced || state.parsedLyrics.lines.length === 0) return;
   const now = player.currentTime;
   const lines = state.parsedLyrics.lines;
@@ -1448,16 +1448,24 @@ function updateActiveLyricLine() {
       break;
     }
   }
-  if (activeIdx === state.activeLyricIndex) return;
+  if (!forceScroll && activeIdx === state.activeLyricIndex) return;
   state.activeLyricIndex = activeIdx;
 
   const nodes = els.lyricsBody.querySelectorAll('[data-lyric-idx]');
   nodes.forEach((node, idx) => {
     const isCurrent = idx === activeIdx;
     node.classList.toggle('active', isCurrent);
-    if (isCurrent) {
-      const top = node.offsetTop - els.lyricsBody.clientHeight / 2 + node.clientHeight / 2;
-      els.lyricsBody.scrollTo({ top: Math.max(0, top), behavior: 'smooth' });
+    node.classList.toggle('past', activeIdx >= 0 && idx < activeIdx);
+    if (isCurrent && els.lyricsBody.clientHeight > 0) {
+      const containerRect = els.lyricsBody.getBoundingClientRect();
+      const nodeRect = node.getBoundingClientRect();
+      const targetOffset =
+        nodeRect.top - containerRect.top - (els.lyricsBody.clientHeight / 2 - nodeRect.height / 2);
+      const nextTop = Math.max(0, els.lyricsBody.scrollTop + targetOffset);
+      els.lyricsBody.scrollTo({
+        top: nextTop,
+        behavior: forceScroll ? 'auto' : 'smooth',
+      });
     }
   });
 }
@@ -1775,6 +1783,7 @@ function openNowPlayingSheet() {
   if (!player.currentTrack) return;
   els.nowPlayingSheet.classList.add('open');
   els.nowPlayingSheet.setAttribute('aria-hidden', 'false');
+  requestAnimationFrame(() => updateActiveLyricLine({ forceScroll: true }));
 }
 
 function closeNowPlayingSheet() {

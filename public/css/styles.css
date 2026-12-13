@@ -1354,26 +1354,29 @@ input {
 }
 
 .lyrics-body {
-  max-height: 260px;
+  position: relative;
+  max-height: 280px;
   overflow-y: auto;
   display: flex;
   flex-direction: column;
   gap: 6px;
-  padding-right: 4px;
+  padding: 28px 6px 64px 0;
+  scroll-behavior: smooth;
 }
 
 .lyric-line {
   display: block;
   width: 100%;
   border: none;
+  border-left: 3px solid transparent;
   background: transparent;
   text-align: left;
-  padding: 4px 6px;
-  border-radius: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
   font-size: 0.94rem;
   line-height: 1.75;
   color: #cbd5e1;
-  transition: color 140ms ease, background 140ms ease, transform 140ms ease;
+  transition: color 160ms ease, background 160ms ease, opacity 160ms ease, border-color 160ms ease;
 }
 
 button.lyric-line {
@@ -1384,10 +1387,17 @@ button.lyric-line:hover {
   background: rgba(255, 255, 255, 0.06);
 }
 
+.lyric-line.past {
+  opacity: 0.5;
+}
+
 .lyric-line.active {
   color: #fcd34d;
+  font-size: 1.02rem;
   font-weight: 700;
-  background: rgba(245, 158, 11, 0.14);
+  opacity: 1;
+  border-left-color: #f59e0b;
+  background: rgba(245, 158, 11, 0.16);
 }
 
 .lyrics-empty {
