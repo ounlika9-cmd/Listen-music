@@ -29,7 +29,7 @@ const state = {
   activeTab: 'library',
   activeFilter: 'all',
   searchQuery: '',
-  selectedBitrate: 192,
+  selectedBitrate: 64,
   previewedUrl: null,
   previewedMeta: null,
   jobs: new Map(),
@@ -61,6 +61,10 @@ const els = {
   offlineSyncBtn: document.getElementById('offline-sync-btn'),
   offlineSyncBar: document.getElementById('offline-sync-bar'),
   offlineSyncFill: document.getElementById('offline-sync-fill'),
+  cloudStorageCard: document.getElementById('cloud-storage-card'),
+  cloudStorageText: document.getElementById('cloud-storage-text'),
+  cloudStoragePct: document.getElementById('cloud-storage-pct'),
+  cloudStorageFill: document.getElementById('cloud-storage-fill'),
   trackList: document.getElementById('track-list'),
   libraryEmpty: document.getElementById('library-empty'),
   emptyTitle: document.getElementById('empty-title'),
@@ -180,7 +184,11 @@ function formatDuration(seconds) {
 
 function formatBytes(bytes) {
   if (!bytes) return '0 MB';
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  const mb = bytes / (1024 * 1024);
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+  return `${mb.toFixed(1)} MB`;
 }
 
 function showToast(message) {
@@ -332,6 +340,7 @@ function applyLanguage() {
 
   renderFilters();
   renderOfflineBanner();
+  renderCloudStorageBar();
   renderTracks();
   renderLyrics();
   renderJobs();
@@ -447,6 +456,7 @@ async function refreshLibrary() {
 
   renderFilters();
   renderOfflineBanner();
+  renderCloudStorageBar();
   renderTracks();
 
   if (fetchedOnline && navigator.onLine !== false && state.tracks.length <= AUTO_SYNC_ALL_LIMIT) {
@@ -1246,7 +1256,34 @@ async function refreshHealth() {
   }
 }
 
+function renderCloudStorageBar() {
+  if (!els.cloudStorageCard) return;
+  const cloud = state.health?.cloud;
+  if (!cloud?.enabled || !cloud.storageCapacityGb || state.tracks.length === 0) {
+    els.cloudStorageCard.classList.add('hidden');
+    return;
+  }
+
+  const usedBytes = state.tracks.reduce((sum, tr) => sum + (Number(tr.sizeBytes) || 0), 0);
+  const capacityBytes = cloud.storageCapacityGb * 1024 * 1024 * 1024;
+  const rawPct = capacityBytes > 0 ? (usedBytes / capacityBytes) * 100 : 0;
+  const pct = Math.min(100, Math.round(rawPct));
+  const label = cloud.storageProviderLabel || (cloud.storageProvider === 'external-s3' ? 'R2 / B2' : 'Supabase');
+
+  els.cloudStorageCard.classList.remove('hidden', 'warn', 'danger');
+  if (rawPct >= 90) {
+    els.cloudStorageCard.classList.add('danger');
+  } else if (rawPct >= 75) {
+    els.cloudStorageCard.classList.add('warn');
+  }
+
+  els.cloudStorageText.textContent = `☁️ ${t('cloudStoragePrefix')} (${label}): ${formatBytes(usedBytes)} / ${cloud.storageCapacityGb} GB · ${state.tracks.length} ${t('tracksCount')}`;
+  els.cloudStoragePct.textContent = `${rawPct > 0 && rawPct < 1 ? '<1' : pct}%`;
+  els.cloudStorageFill.style.width = `${Math.max(usedBytes > 0 ? 2 : 0, Math.min(100, rawPct))}%`;
+}
+
 function updateRuntimeUI() {
+  renderCloudStorageBar();
   const health = state.health;
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
@@ -1755,7 +1792,7 @@ function bindEvents() {
 
   for (const chip of els.qualityChips) {
     chip.addEventListener('click', () => {
-      state.selectedBitrate = Number(chip.dataset.bitrate) || 192;
+      state.selectedBitrate = Number(chip.dataset.bitrate) || 64;
       for (const c of els.qualityChips) {
         c.classList.toggle('active', c === chip);
       }

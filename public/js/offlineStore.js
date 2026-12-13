@@ -62,21 +62,39 @@ export function getCachedOfflineCoverUrl(id) {
   return offlineCoverUrlCache.get(id) || null;
 }
 
+async function fetchBlobWithFallback(primaryUrl, fallbackUrl) {
+  if (primaryUrl) {
+    try {
+      const res = await fetch(primaryUrl);
+      if (res.ok) {
+        return await res.blob();
+      }
+    } catch {
+      // Fall back to same-origin proxy when cross-origin bucket lacks CORS headers
+    }
+  }
+  if (fallbackUrl && fallbackUrl !== primaryUrl) {
+    const fallbackRes = await fetch(fallbackUrl);
+    if (fallbackRes.ok) {
+      return await fallbackRes.blob();
+    }
+  }
+  return null;
+}
+
 export async function saveTrackOffline(track) {
-  const audioSrc = track.audioUrl || `/api/stream/${encodeURIComponent(track.id)}`;
-  const audioRes = await fetch(audioSrc);
-  if (!audioRes.ok) {
+  const proxyAudioUrl = `/api/stream/${encodeURIComponent(track.id)}?proxy=1`;
+  const audioSrc = track.audioUrl || proxyAudioUrl;
+  const audioBlob = await fetchBlobWithFallback(audioSrc, proxyAudioUrl);
+  if (!audioBlob) {
     throw new Error('Failed to download audio for offline playback');
   }
-  const audioBlob = await audioRes.blob();
 
   let coverBlob = null;
   try {
-    const coverSrc = track.coverUrl || `/api/cover/${encodeURIComponent(track.id)}`;
-    const coverRes = await fetch(coverSrc);
-    if (coverRes.ok) {
-      coverBlob = await coverRes.blob();
-    }
+    const proxyCoverUrl = `/api/cover/${encodeURIComponent(track.id)}?proxy=1`;
+    const coverSrc = track.coverUrl || proxyCoverUrl;
+    coverBlob = await fetchBlobWithFallback(coverSrc, proxyCoverUrl);
   } catch {
     coverBlob = null;
   }

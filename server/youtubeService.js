@@ -278,7 +278,7 @@ export async function convertYouTubeToMp3({
   artist,
   duration = 0,
   thumbnail = '',
-  bitrate = 192,
+  bitrate = 64,
   onProgress = () => {},
   signal,
 }) {
@@ -288,8 +288,11 @@ export async function convertYouTubeToMp3({
     throw new Error('Invalid YouTube URL');
   }
 
-  const allowedBitrates = new Set([96, 128, 192, 256, 320]);
-  const targetBitrate = allowedBitrates.has(Number(bitrate)) ? Number(bitrate) : 192;
+  const allowedBitrates = new Set([48, 64, 96, 128, 192, 256, 320]);
+  const targetBitrate = allowedBitrates.has(Number(bitrate)) ? Number(bitrate) : 64;
+  const useM4a = targetBitrate <= 64;
+  const outputExt = useM4a ? '.m4a' : '.mp3';
+  const outputMime = useM4a ? 'audio/mp4' : 'audio/mpeg';
 
   const cleanTitle = typeof title === 'string' ? title.trim() : '';
   const cleanArtist = typeof artist === 'string' ? artist.trim() : '';
@@ -310,30 +313,43 @@ export async function convertYouTubeToMp3({
   }
 
   const trackId = crypto.randomUUID();
-  const outputTemplate = path.join(AUDIO_DIR, `${trackId}.%(ext)s`);
-  const finalAudioPath = path.join(AUDIO_DIR, `${trackId}.mp3`);
+  const outputTemplate = useM4a
+    ? path.join(AUDIO_DIR, `${trackId}.raw.%(ext)s`)
+    : path.join(AUDIO_DIR, `${trackId}.%(ext)s`);
+  const finalAudioPath = path.join(AUDIO_DIR, `${trackId}${outputExt}`);
   const finalCoverPath = path.join(COVERS_DIR, `${trackId}.jpg`);
 
   const finalTitle = cleanTitle || info.title;
   const finalArtist = cleanArtist || info.artist;
 
   const { ytdlp } = getToolPaths();
-  const args = [
-    ...buildBaseYtDlpArgs(),
-    '-f',
-    'bestaudio[ext=m4a]/bestaudio/best',
-    '-x',
-    '--audio-format',
-    'mp3',
-    '--audio-quality',
-    `${targetBitrate}K`,
-    '--add-metadata',
-    '--newline',
-    '--progress',
-    '-o',
-    outputTemplate,
-    normalized.url,
-  ];
+  const args = useM4a
+    ? [
+        ...buildBaseYtDlpArgs(),
+        '-f',
+        'bestaudio[ext=m4a]/bestaudio/best',
+        '--newline',
+        '--progress',
+        '-o',
+        outputTemplate,
+        normalized.url,
+      ]
+    : [
+        ...buildBaseYtDlpArgs(),
+        '-f',
+        'bestaudio[ext=m4a]/bestaudio/best',
+        '-x',
+        '--audio-format',
+        'mp3',
+        '--audio-quality',
+        `${targetBitrate}K`,
+        '--add-metadata',
+        '--newline',
+        '--progress',
+        '-o',
+        outputTemplate,
+        normalized.url,
+      ];
 
   onProgress({ stage: 'downloading', percent: 10, message: 'Starting audio download...' });
 
@@ -343,7 +359,7 @@ export async function convertYouTubeToMp3({
     finalCoverPath
   );
 
-  let keepFinalMp3 = false;
+  let keepFinalAudio = false;
   try {
     await runSpawnWithProgress(ytdlp, args, {
       signal,
@@ -379,16 +395,36 @@ export async function convertYouTubeToMp3({
       },
     });
 
-    // Ensure the MP3 exists
-    const initialStat = await fs.stat(finalAudioPath).catch(() => null);
-    if (!initialStat || !initialStat.isFile()) {
-      throw new Error('MP3 output file was not created by FFmpeg/yt-dlp');
-    }
+    if (useM4a) {
+      const dirEntries = await fs.readdir(AUDIO_DIR).catch(() => []);
+      const rawEntry = dirEntries.find((name) => name.startsWith(`${trackId}.raw.`));
+      if (!rawEntry) {
+        throw new Error('Downloaded audio file was not created by yt-dlp');
+      }
+      const rawPath = path.join(AUDIO_DIR, rawEntry);
+      onProgress({
+        stage: 'converting',
+        percent: 84,
+        message: `Compressing to M4A/AAC (${targetBitrate} kbps)...`,
+      });
+      await transcodeToM4aAac(rawPath, finalAudioPath, {
+        bitrate: targetBitrate,
+        title: sanitizeMetadataValue(finalTitle),
+        artist: sanitizeMetadataValue(finalArtist),
+      });
+      await fs.unlink(rawPath).catch(() => {});
+    } else {
+      // Ensure the MP3 exists
+      const initialStat = await fs.stat(finalAudioPath).catch(() => null);
+      if (!initialStat || !initialStat.isFile()) {
+        throw new Error('MP3 output file was not created by FFmpeg/yt-dlp');
+      }
 
-    await applyId3Metadata(finalAudioPath, {
-      title: sanitizeMetadataValue(finalTitle),
-      artist: sanitizeMetadataValue(finalArtist),
-    });
+      await applyId3Metadata(finalAudioPath, {
+        title: sanitizeMetadataValue(finalTitle),
+        artist: sanitizeMetadataValue(finalArtist),
+      });
+    }
 
     const coverSaved = await coverPromise;
     const coverFile = coverSaved ? `${trackId}.jpg` : null;
@@ -398,21 +434,25 @@ export async function convertYouTubeToMp3({
 
     let audioPath = null;
     let coverPath = null;
-    let storedFileName = `${trackId}.mp3`;
+    let storedFileName = `${trackId}${outputExt}`;
     let storedCoverFile = coverFile;
 
     if (canWriteSupabase()) {
-      onProgress({ stage: 'uploading', percent: 96, message: 'Uploading MP3 to Cloud Storage...' });
-      audioPath = await uploadToSupabaseStorage(`audio/${trackId}.mp3`, finalAudioPath, 'audio/mpeg');
+      onProgress({ stage: 'uploading', percent: 96, message: 'Uploading audio to Cloud Storage...' });
+      audioPath = await uploadToSupabaseStorage(
+        `audio/${trackId}${outputExt}`,
+        finalAudioPath,
+        outputMime
+      );
       if (coverFile) {
         coverPath = await uploadToSupabaseStorage(`covers/${trackId}.jpg`, finalCoverPath, 'image/jpeg');
         await fs.unlink(finalCoverPath).catch(() => {});
       }
       storedFileName = null;
       storedCoverFile = null;
-      keepFinalMp3 = false;
+      keepFinalAudio = false;
     } else {
-      keepFinalMp3 = true;
+      keepFinalAudio = true;
     }
 
     onProgress({ stage: 'completed', percent: 100, message: 'Ready to play!' });
@@ -436,8 +476,32 @@ export async function convertYouTubeToMp3({
       createdAt: new Date().toISOString(),
     };
   } finally {
-    await cleanupTempTrackFiles(trackId, keepFinalMp3);
+    await cleanupTempTrackFiles(trackId, keepFinalAudio, `${trackId}${outputExt}`);
   }
+}
+
+export async function transcodeToM4aAac(inputPath, outputPath, { bitrate = 64, title = '', artist = '' } = {}) {
+  const { ffmpeg } = getToolPaths();
+  const args = [
+    '-y',
+    '-i',
+    inputPath,
+    '-vn',
+    '-c:a',
+    'aac',
+    '-b:a',
+    `${bitrate}k`,
+    '-movflags',
+    '+faststart',
+  ];
+  if (title) {
+    args.push('-metadata', `title=${title}`);
+  }
+  if (artist) {
+    args.push('-metadata', `artist=${artist}`);
+  }
+  args.push('-metadata', 'album=SoraSound', outputPath);
+  await execFileAsync(ffmpeg, args, { timeout: 120000 });
 }
 
 async function applyId3Metadata(mp3Path, { title, artist }) {
@@ -472,11 +536,11 @@ async function applyId3Metadata(mp3Path, { title, artist }) {
   }
 }
 
-async function cleanupTempTrackFiles(trackId, keepFinalMp3) {
+async function cleanupTempTrackFiles(trackId, keepFinalAudio, finalName = `${trackId}.mp3`) {
   const dirEntries = await fs.readdir(AUDIO_DIR).catch(() => []);
   for (const name of dirEntries) {
     if (!name.startsWith(trackId)) continue;
-    if (keepFinalMp3 && name === `${trackId}.mp3`) continue;
+    if (keepFinalAudio && name === finalName) continue;
     await fs.unlink(path.join(AUDIO_DIR, name)).catch(() => {});
   }
 }

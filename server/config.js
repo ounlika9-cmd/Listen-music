@@ -42,13 +42,72 @@ export function getSupabaseConfig() {
   };
 }
 
+export function getSupabaseStoragePools() {
+  const primary = getSupabaseConfig();
+  const pools = [];
+  if (primary.url) {
+    pools.push({
+      index: 1,
+      isPrimary: true,
+      url: primary.url,
+      secretKey: primary.secretKey,
+      bucket: primary.bucket,
+    });
+  }
+
+  for (let i = 2; i <= 10; i += 1) {
+    const url = (process.env[`SUPABASE_STORAGE_${i}_URL`] || '').trim().replace(/\/+$/, '');
+    const secretKey = (process.env[`SUPABASE_STORAGE_${i}_SECRET_KEY`] || '').trim();
+    const bucket = (process.env[`SUPABASE_STORAGE_${i}_BUCKET`] || primary.bucket || 'music').trim() || 'music';
+    if (url) {
+      pools.push({
+        index: i,
+        isPrimary: false,
+        url,
+        secretKey,
+        bucket,
+      });
+    }
+  }
+  return pools;
+}
+
+export function getSupabasePoolSoftLimitBytes() {
+  const mb = Number(process.env.SUPABASE_POOL_SOFT_LIMIT_MB);
+  const effectiveMb = Number.isFinite(mb) && mb > 0 ? mb : 850;
+  return Math.round(effectiveMb * 1024 * 1024);
+}
+
 export function getExternalStorageConfig() {
-  const endpoint = (process.env.OBJECT_STORAGE_ENDPOINT || '').trim().replace(/\/+$/, '');
   const bucket = (process.env.OBJECT_STORAGE_BUCKET || '').trim();
-  const region = (process.env.OBJECT_STORAGE_REGION || 'auto').trim() || 'auto';
+  let endpoint = (process.env.OBJECT_STORAGE_ENDPOINT || '').trim().replace(/\/+$/, '');
+  if (bucket && endpoint.endsWith(`/${bucket}`)) {
+    endpoint = endpoint.slice(0, -(bucket.length + 1));
+  }
+
+  let region = (process.env.OBJECT_STORAGE_REGION || '').trim();
+  if (!region || region.toLowerCase() === 'auto') {
+    const b2Match = endpoint.match(/^https?:\/\/s3\.([a-z0-9-]+)\.backblazeb2\.com/i);
+    if (b2Match) {
+      region = b2Match[1].toLowerCase();
+    } else {
+      region = 'auto';
+    }
+  }
+
   const accessKeyId = (process.env.OBJECT_STORAGE_ACCESS_KEY_ID || '').trim();
   const secretAccessKey = (process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY || '').trim();
   const publicUrl = (process.env.OBJECT_STORAGE_PUBLIC_URL || '').trim().replace(/\/+$/, '');
+  const capacityGbRaw = Number(process.env.OBJECT_STORAGE_CAPACITY_GB);
+  const capacityGb = Number.isFinite(capacityGbRaw) && capacityGbRaw > 0 ? capacityGbRaw : 10;
+
+  let providerLabel = 'S3 Object Storage';
+  const hostHint = `${endpoint} ${publicUrl}`.toLowerCase();
+  if (hostHint.includes('r2.cloudflarestorage.com') || hostHint.includes('.r2.dev')) {
+    providerLabel = 'Cloudflare R2';
+  } else if (hostHint.includes('backblazeb2.com')) {
+    providerLabel = 'Backblaze B2';
+  }
 
   return {
     configured: Boolean(endpoint && bucket && accessKeyId && secretAccessKey && publicUrl),
@@ -58,6 +117,8 @@ export function getExternalStorageConfig() {
     accessKeyId,
     secretAccessKey,
     publicUrl,
+    capacityGb,
+    providerLabel,
   };
 }
 

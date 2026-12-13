@@ -41,3 +41,23 @@ npm test
    - Import repo `listen-music` (អក្សរតូចទាំងអស់)
    - បន្ថែម Environment Variables (`SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY`, `SUPABASE_BUCKET=music`, និង `APP_PASSCODE`)
    - Deploy! Device ទាំងអស់អាចស្ដាប់ចម្រៀងពី Supabase Cloud ២៤ ម៉ោងទោះបិទកុំព្យូទ័រក៏ដោយ (ចំណែកការ Convert YouTube → MP3 ថ្មីៗត្រូវរត់នៅលើកុំព្យូទ័រ `npm start` ឬ Docker)។
+
+## ពង្រីកទំហំផ្ទុក Cloud (Multi-Supabase + M4A/AAC ឬ R2/B2)
+- **បង្ហាប់បទចាស់ៗជា M4A/AAC (64 kbps, សំឡេងច្បាស់ ទំហំតូចជាង ~33–65%)**៖
+  ```powershell
+  npm.cmd run compress:library
+  ```
+- **បន្ថែម Supabase Project ទី ២ (បាន 2 GB Free ដោយអត់ត្រូវការកាតធនាគារ)**៖
+  បង្កើត Public Bucket ឈ្មោះ `music` លើ Supabase Project ទី ២ រួចបន្ថែមក្នុង `.env` (និង Vercel / Render)៖
+  ```env
+  SUPABASE_STORAGE_2_URL=https://xxxx.supabase.co
+  SUPABASE_STORAGE_2_SECRET_KEY=sb_secret_...
+  SUPABASE_STORAGE_2_BUCKET=music
+  ```
+- **ឬភ្ជាប់ Backblaze B2 / Cloudflare R2 (10 GB Free)**៖
+  បំពេញ `OBJECT_STORAGE_*` ក្នុង `.env` រួចរត់៖
+  ```powershell
+  npm.cmd run storage:test
+  npm.cmd run migrate:storage -- --dry-run
+  npm.cmd run migrate:storage -- --delete-supabase
+  ```

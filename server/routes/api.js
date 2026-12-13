@@ -13,7 +13,9 @@ import {
   ensureStorageDirs,
   getAppPasscode,
   getConverterApiUrl,
+  getExternalStorageConfig,
   getLanUrls,
+  getSupabaseStoragePools,
   isVercelRuntime,
 } from '../config.js';
 import { jobManager } from '../jobManager.js';
@@ -31,9 +33,9 @@ import {
   canWriteSupabase,
   getPublicStorageUrl,
   isSupabaseConfigured,
+  touchExtraSupabasePools,
   uploadToSupabaseStorage,
 } from '../supabaseClient.js';
-import { isExternalStorageConfigured } from '../objectStorage.js';
 import {
   checkToolStatus,
   fetchVideoInfo,
@@ -225,6 +227,30 @@ export function createApiRouter() {
       }).catch(() => null);
     }
 
+    const externalStorage = getExternalStorageConfig();
+    const supabaseConfigured = isSupabaseConfigured();
+    if (supabaseConfigured && !externalStorage.configured) {
+      touchExtraSupabasePools();
+    }
+    const supabasePoolCount = supabaseConfigured ? Math.max(1, getSupabaseStoragePools().length) : 0;
+    const storageProvider = externalStorage.configured
+      ? 'external-s3'
+      : supabaseConfigured
+      ? 'supabase'
+      : 'local';
+    const storageProviderLabel = externalStorage.configured
+      ? externalStorage.providerLabel
+      : supabaseConfigured
+      ? supabasePoolCount > 1
+        ? `Supabase ×${supabasePoolCount}`
+        : 'Supabase'
+      : 'Local';
+    const storageCapacityGb = externalStorage.configured
+      ? externalStorage.capacityGb
+      : supabaseConfigured
+      ? supabasePoolCount
+      : null;
+
     res.json({
       ok: true,
       port: PORT,
@@ -234,14 +260,13 @@ export function createApiRouter() {
       converterRemoteReachable,
       passcodeRequired: Boolean(getAppPasscode()),
       cloud: {
-        enabled: isSupabaseConfigured(),
+        enabled: supabaseConfigured,
         writable: canWriteSupabase(),
-        provider: isSupabaseConfigured() ? 'supabase' : 'local',
-        storageProvider: isExternalStorageConfigured()
-          ? 'external-s3'
-          : isSupabaseConfigured()
-          ? 'supabase'
-          : 'local',
+        provider: supabaseConfigured ? 'supabase' : 'local',
+        storageProvider,
+        storageProviderLabel,
+        storageCapacityGb,
+        supabasePoolCount,
       },
       tools,
       lanUrls,
@@ -398,19 +423,34 @@ export function createApiRouter() {
           req.query.download === '1' ? `${track.title || 'track'}${ext}` : undefined;
         const publicUrl = getPublicStorageUrl(track.audioPath, { downloadFileName: downloadName });
         if (publicUrl) {
-          if (downloadName && /^https?:\/\//i.test(track.audioPath)) {
-            const upstream = await fetch(publicUrl, { signal: AbortSignal.timeout(30000) });
+          const shouldProxy =
+            req.query.proxy === '1' || (Boolean(downloadName) && /^https?:\/\//i.test(track.audioPath));
+          if (shouldProxy) {
+            const upstreamHeaders = {};
+            if (req.headers.range) {
+              upstreamHeaders.Range = req.headers.range;
+            }
+            const upstream = await fetch(publicUrl, {
+              headers: upstreamHeaders,
+              signal: AbortSignal.timeout(45000),
+            });
             if (upstream.ok) {
-              const safeAscii =
-                track.title.replace(/[^\x20-\x7E]/g, '_').replace(/["\\/:*?<>|]/g, '_') || 'track';
-              const utf8Name = encodeURIComponent(`${track.title || 'track'}${ext}`);
-              res.setHeader('Content-Type', upstream.headers.get('content-type') || 'audio/mpeg');
-              res.setHeader(
-                'Content-Disposition',
-                `attachment; filename="${safeAscii}${ext}"; filename*=UTF-8''${utf8Name}`
-              );
+              res.status(upstream.status);
+              res.setHeader('Content-Type', upstream.headers.get('content-type') || MIME_BY_EXT[ext] || 'audio/mpeg');
+              res.setHeader('Accept-Ranges', upstream.headers.get('accept-ranges') || 'bytes');
+              const contentRange = upstream.headers.get('content-range');
+              if (contentRange) res.setHeader('Content-Range', contentRange);
               const len = upstream.headers.get('content-length');
               if (len) res.setHeader('Content-Length', len);
+              if (downloadName) {
+                const safeAscii =
+                  track.title.replace(/[^\x20-\x7E]/g, '_').replace(/["\\/:*?<>|]/g, '_') || 'track';
+                const utf8Name = encodeURIComponent(`${track.title || 'track'}${ext}`);
+                res.setHeader(
+                  'Content-Disposition',
+                  `attachment; filename="${safeAscii}${ext}"; filename*=UTF-8''${utf8Name}`
+                );
+              }
               const buf = Buffer.from(await upstream.arrayBuffer());
               res.end(buf);
               return;
@@ -459,6 +499,18 @@ export function createApiRouter() {
       if (track?.coverPath) {
         const publicUrl = getPublicStorageUrl(track.coverPath);
         if (publicUrl) {
+          if (req.query.proxy === '1') {
+            const upstream = await fetch(publicUrl, { signal: AbortSignal.timeout(15000) }).catch(
+              () => null
+            );
+            if (upstream?.ok) {
+              res.setHeader('Content-Type', upstream.headers.get('content-type') || 'image/jpeg');
+              res.setHeader('Cache-Control', 'public, max-age=604800');
+              const buf = Buffer.from(await upstream.arrayBuffer());
+              res.end(buf);
+              return;
+            }
+          }
           res.redirect(302, publicUrl);
           return;
         }
@@ -567,7 +619,7 @@ export function createApiRouter() {
       artist,
       duration,
       thumbnail,
-      bitrate: Number(bitrate) || 192,
+      bitrate: Number(bitrate) || 64,
     });
     res.status(202).json({ job });
   });

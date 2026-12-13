@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
 import { execFile } from 'node:child_process';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -11,6 +12,10 @@ process.env.SORASOUND_DISABLE_ENV = '1';
 delete process.env.SUPABASE_URL;
 delete process.env.SUPABASE_PUBLISHABLE_KEY;
 delete process.env.SUPABASE_SECRET_KEY;
+delete process.env.SUPABASE_STORAGE_2_URL;
+delete process.env.SUPABASE_STORAGE_2_SECRET_KEY;
+delete process.env.SUPABASE_STORAGE_2_BUCKET;
+delete process.env.SUPABASE_POOL_SOFT_LIMIT_MB;
 delete process.env.APP_PASSCODE;
 delete process.env.VERCEL;
 delete process.env.CONVERTER_API_URL;
@@ -20,16 +25,22 @@ delete process.env.OBJECT_STORAGE_REGION;
 delete process.env.OBJECT_STORAGE_ACCESS_KEY_ID;
 delete process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
 delete process.env.OBJECT_STORAGE_PUBLIC_URL;
+delete process.env.OBJECT_STORAGE_CAPACITY_GB;
 
-const { TEMP_DIR, ensureStorageDirs, resolveBinary } = await import('../server/config.js');
+const { TEMP_DIR, ensureStorageDirs, getExternalStorageConfig, getSupabaseStoragePools, resolveBinary } =
+  await import('../server/config.js');
 const { createApp } = await import('../server/index.js');
 const {
   extractExternalObjectKey,
+  headExternalObject,
   isExternalStorageConfigured,
   removeFromExternalStorage,
   uploadToExternalStorage,
+  verifyExternalStorageConnection,
 } = await import('../server/objectStorage.js');
-const { getPublicStorageUrl } = await import('../server/supabaseClient.js');
+const { buildSupabasePublicUrl, getPublicStorageUrl, matchExtraSupabasePoolUrl } = await import(
+  '../server/supabaseClient.js'
+);
 const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/youtubeService.js');
 const { cleanTrackTitleForSearch, extractLyricsFromDescription } = await import('../server/lyricsService.js');
 const { interleaveByArtist, normalizeArtistKey, parseLyrics } = await import('../public/js/queueHelpers.js');
@@ -374,7 +385,7 @@ test('Vercel runtime proxies converter endpoints when CONVERTER_API_URL is confi
   assert.equal(cancelJson.cancelled, true);
 });
 
-test('External S3-compatible (R2/B2) object storage signs PUT/DELETE and integrates with health & URLs', async (t) => {
+test('External S3-compatible (R2/B2) object storage signs PUT/HEAD/DELETE, auto-detects B2 region, and verifies connection', async (t) => {
   ensureStorageDirs();
 
   const stored = new Map();
@@ -386,6 +397,26 @@ test('External S3-compatible (R2/B2) object storage signs PUT/DELETE and integra
     lastPutHeaders = req.headers;
     stored.set(req.path, req.body);
     res.status(200).end();
+  });
+  mockS3.head(/^\/music-bucket\/.+/, (req, res) => {
+    const body = stored.get(req.path);
+    if (!body) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Content-Length', String(body.length));
+    res.setHeader('Content-Type', 'audio/mpeg');
+    res.status(200).end();
+  });
+  mockS3.get(/^\/public\/.+/, (req, res) => {
+    const keyPath = `/music-bucket${req.path.slice('/public'.length)}`;
+    const body = stored.get(keyPath);
+    if (!body) {
+      res.status(404).end();
+      return;
+    }
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.status(200).send(body);
   });
   mockS3.delete(/^\/music-bucket\/.+/, (req, res) => {
     lastDeletePath = req.path;
@@ -408,6 +439,7 @@ test('External S3-compatible (R2/B2) object storage signs PUT/DELETE and integra
     delete process.env.OBJECT_STORAGE_ACCESS_KEY_ID;
     delete process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
     delete process.env.OBJECT_STORAGE_PUBLIC_URL;
+    delete process.env.OBJECT_STORAGE_CAPACITY_GB;
     s3Server.close();
     appServer.close();
   });
@@ -417,32 +449,103 @@ test('External S3-compatible (R2/B2) object storage signs PUT/DELETE and integra
 
   assert.equal(isExternalStorageConfigured(), false);
 
+  // Verify Backblaze B2 region auto-inference & provider label
+  process.env.OBJECT_STORAGE_ENDPOINT = 'https://s3.us-west-004.backblazeb2.com/my-music-b2';
+  process.env.OBJECT_STORAGE_BUCKET = 'my-music-b2';
+  process.env.OBJECT_STORAGE_REGION = 'auto';
+  process.env.OBJECT_STORAGE_ACCESS_KEY_ID = 'b2key';
+  process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY = 'b2secret';
+  process.env.OBJECT_STORAGE_PUBLIC_URL = 'https://f004.backblazeb2.com/file/my-music-b2';
+  const b2Cfg = getExternalStorageConfig();
+  assert.equal(b2Cfg.endpoint, 'https://s3.us-west-004.backblazeb2.com');
+  assert.equal(b2Cfg.region, 'us-west-004');
+  assert.equal(b2Cfg.providerLabel, 'Backblaze B2');
+  assert.equal(b2Cfg.capacityGb, 10);
+
+  // Switch to local mock S3 server for upload/HEAD/verify/delete assertions
   process.env.OBJECT_STORAGE_ENDPOINT = s3Url;
   process.env.OBJECT_STORAGE_BUCKET = 'music-bucket';
   process.env.OBJECT_STORAGE_REGION = 'auto';
   process.env.OBJECT_STORAGE_ACCESS_KEY_ID = 'testkey';
   process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY = 'testsecret';
-  process.env.OBJECT_STORAGE_PUBLIC_URL = 'https://cdn.example.com';
+  process.env.OBJECT_STORAGE_PUBLIC_URL = `${s3Url}/public`;
+  process.env.OBJECT_STORAGE_CAPACITY_GB = '15';
 
   assert.equal(isExternalStorageConfigured(), true);
 
-  const uploadedUrl = await uploadToExternalStorage(
-    'audio/song 1.mp3',
-    Buffer.from('FAKE-MP3-DATA'),
-    'audio/mpeg'
-  );
-  assert.equal(uploadedUrl, 'https://cdn.example.com/audio/song%201.mp3');
+  const payload = Buffer.from('FAKE-MP3-DATA');
+  const expectedSha256 = crypto.createHash('sha256').update(payload).digest('hex');
+  const uploadedUrl = await uploadToExternalStorage('audio/song 1.mp3', payload, 'audio/mpeg');
+  assert.equal(uploadedUrl, `${s3Url}/public/audio/song%201.mp3`);
   assert.equal(lastPutHeaders.authorization.startsWith('AWS4-HMAC-SHA256 Credential=testkey/'), true);
-  assert.equal(lastPutHeaders['x-amz-content-sha256'], 'UNSIGNED-PAYLOAD');
+  assert.equal(lastPutHeaders['x-amz-content-sha256'], expectedSha256);
   assert.equal(stored.get('/music-bucket/audio/song%201.mp3').toString(), 'FAKE-MP3-DATA');
+
+  const head = await headExternalObject('audio/song 1.mp3');
+  assert.equal(head.exists, true);
+  assert.equal(head.contentLength, payload.length);
 
   assert.equal(getPublicStorageUrl(uploadedUrl), uploadedUrl);
   assert.equal(extractExternalObjectKey(uploadedUrl), 'audio/song 1.mp3');
 
+  const verify = await verifyExternalStorageConnection();
+  assert.equal(verify.ok, true);
+  assert.equal(verify.publicReadOk, true);
+  assert.equal(verify.corsOk, true);
+  assert.equal(verify.capacityGb, 15);
+
   const health = await (await fetch(`${appUrl}/api/health`)).json();
   assert.equal(health.cloud.storageProvider, 'external-s3');
+  assert.equal(health.cloud.storageCapacityGb, 15);
 
   await removeFromExternalStorage([uploadedUrl]);
   assert.equal(lastDeletePath, '/music-bucket/audio/song%201.mp3');
   assert.equal(stored.has('/music-bucket/audio/song%201.mp3'), false);
+});
+
+test('Multi-Supabase storage pool detects extra projects, matches pool URLs, and reports combined capacity', async (t) => {
+  ensureStorageDirs();
+  const app = await createApp();
+  const appServer = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  t.after(() => {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_BUCKET;
+    delete process.env.SUPABASE_STORAGE_2_URL;
+    delete process.env.SUPABASE_STORAGE_2_SECRET_KEY;
+    delete process.env.SUPABASE_STORAGE_2_BUCKET;
+    appServer.close();
+  });
+
+  process.env.SUPABASE_URL = 'https://proj1.supabase.co';
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'pub1';
+  process.env.SUPABASE_SECRET_KEY = 'sec1';
+  process.env.SUPABASE_BUCKET = 'music';
+  process.env.SUPABASE_STORAGE_2_URL = 'https://proj2.supabase.co';
+  process.env.SUPABASE_STORAGE_2_SECRET_KEY = 'sec2';
+  process.env.SUPABASE_STORAGE_2_BUCKET = 'music';
+
+  const pools = getSupabaseStoragePools();
+  assert.equal(pools.length, 2);
+  assert.equal(pools[0].isPrimary, true);
+  assert.equal(pools[1].index, 2);
+  assert.equal(pools[1].url, 'https://proj2.supabase.co');
+
+  const pool2Url = buildSupabasePublicUrl('https://proj2.supabase.co', 'music', 'audio/test 2.m4a');
+  assert.equal(pool2Url, 'https://proj2.supabase.co/storage/v1/object/public/music/audio/test%202.m4a');
+  const matched = matchExtraSupabasePoolUrl(pool2Url);
+  assert.ok(matched);
+  assert.equal(matched.pool.index, 2);
+  assert.equal(matched.relativePath, 'audio/test 2.m4a');
+
+  const appUrl = `http://127.0.0.1:${appServer.address().port}`;
+  const health = await (await fetch(`${appUrl}/api/health`)).json();
+  assert.equal(health.cloud.storageProvider, 'supabase');
+  assert.equal(health.cloud.storageProviderLabel, 'Supabase ×2');
+  assert.equal(health.cloud.storageCapacityGb, 2);
+  assert.equal(health.cloud.supabasePoolCount, 2);
 });

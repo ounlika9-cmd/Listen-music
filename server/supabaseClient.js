@@ -1,6 +1,10 @@
 import fs from 'node:fs/promises';
 import { createClient } from '@supabase/supabase-js';
-import { getSupabaseConfig } from './config.js';
+import {
+  getSupabaseConfig,
+  getSupabasePoolSoftLimitBytes,
+  getSupabaseStoragePools,
+} from './config.js';
 import {
   isExternalStorageConfigured,
   removeFromExternalStorage,
@@ -10,6 +14,130 @@ import {
 let cachedReadClient = null;
 let cachedAdminClient = null;
 let cachedSignature = '';
+const extraPoolClients = new Map();
+let poolUsageCache = { ts: 0, byIndex: new Map() };
+
+function getPoolAdminClient(pool) {
+  if (pool.isPrimary) {
+    return getSupabaseAdminClient();
+  }
+  if (!pool.url || !pool.secretKey) {
+    throw new Error(`SUPABASE_STORAGE_${pool.index}_SECRET_KEY is missing.`);
+  }
+  const sig = `${pool.url}|${pool.secretKey}`;
+  if (!extraPoolClients.has(sig)) {
+    extraPoolClients.set(
+      sig,
+      createClient(pool.url, pool.secretKey, {
+        auth: { persistSession: false, autoRefreshToken: false },
+      })
+    );
+  }
+  return extraPoolClients.get(sig);
+}
+
+export function buildSupabasePublicUrl(baseUrl, bucket, storagePath, { downloadFileName } = {}) {
+  const cleanPath = storagePath
+    .split('/')
+    .map((segment) => encodeURIComponent(segment))
+    .join('/');
+  const fullUrl = `${baseUrl}/storage/v1/object/public/${encodeURIComponent(bucket)}/${cleanPath}`;
+  if (downloadFileName) {
+    return `${fullUrl}?download=${encodeURIComponent(downloadFileName)}`;
+  }
+  return fullUrl;
+}
+
+export function matchExtraSupabasePoolUrl(storedUrl) {
+  if (!storedUrl || !/^https?:\/\//i.test(storedUrl)) return null;
+  const pools = getSupabaseStoragePools().filter((p) => !p.isPrimary);
+  for (const pool of pools) {
+    const prefix = `${pool.url}/storage/v1/object/public/${encodeURIComponent(pool.bucket)}/`;
+    if (storedUrl.startsWith(prefix)) {
+      const rawRel = storedUrl.slice(prefix.length).split('?')[0];
+      const relativePath = rawRel
+        .split('/')
+        .map((seg) => decodeURIComponent(seg))
+        .join('/');
+      return { pool, relativePath };
+    }
+  }
+  return null;
+}
+
+async function estimatePoolUsageBytes() {
+  if (Date.now() - poolUsageCache.ts < 60000 && poolUsageCache.byIndex.size > 0) {
+    return poolUsageCache.byIndex;
+  }
+  const byIndex = new Map();
+  const pools = getSupabaseStoragePools();
+  for (const p of pools) {
+    byIndex.set(p.index, 0);
+  }
+
+  try {
+    const client = getSupabaseReadClient();
+    if (client) {
+      const pageSize = 1000;
+      for (let offset = 0; ; offset += pageSize) {
+        const { data, error } = await client
+          .from('tracks')
+          .select('audio_path, size_bytes')
+          .range(offset, offset + pageSize - 1);
+        if (error || !Array.isArray(data) || data.length === 0) break;
+        for (const row of data) {
+          const bytes = Number(row.size_bytes) || 0;
+          const ap = row.audio_path || '';
+          if (!ap) continue;
+          if (!/^https?:\/\//i.test(ap)) {
+            byIndex.set(1, (byIndex.get(1) || 0) + bytes);
+          } else {
+            const matched = matchExtraSupabasePoolUrl(ap);
+            if (matched) {
+              const idx = matched.pool.index;
+              byIndex.set(idx, (byIndex.get(idx) || 0) + bytes);
+            }
+          }
+        }
+        if (data.length < pageSize) break;
+      }
+    }
+  } catch {
+    // Fall back to empty estimate
+  }
+
+  poolUsageCache = { ts: Date.now(), byIndex };
+  return byIndex;
+}
+
+export function resetPoolUsageCache() {
+  poolUsageCache = { ts: 0, byIndex: new Map() };
+}
+
+let lastPoolKeepaliveAt = 0;
+
+/**
+ * Sends a lightweight background API ping to secondary Supabase storage projects
+ * at most once every 6 hours so Supabase Free projects stay active and never auto-pause.
+ */
+export function touchExtraSupabasePools() {
+  if (process.env.SORASOUND_DISABLE_ENV === '1') return;
+  const now = Date.now();
+  if (now - lastPoolKeepaliveAt < 6 * 60 * 60 * 1000) return;
+
+  const extraPools = getSupabaseStoragePools().filter((p) => !p.isPrimary && p.url && p.secretKey);
+  if (extraPools.length === 0) return;
+
+  lastPoolKeepaliveAt = now;
+  for (const pool of extraPools) {
+    try {
+      const client = getPoolAdminClient(pool);
+      client.storage.getBucket(pool.bucket).catch(() => {});
+    } catch {
+      // Best-effort keepalive
+    }
+  }
+}
 
 function resetIfEnvChanged() {
   const cfg = getSupabaseConfig();
@@ -71,54 +199,119 @@ export function getPublicStorageUrl(storagePath, { downloadFileName } = {}) {
   const cfg = getSupabaseConfig();
   if (!cfg.url) return null;
 
-  const cleanPath = storagePath
-    .split('/')
-    .map((segment) => encodeURIComponent(segment))
-    .join('/');
-  const baseUrl = `${cfg.url}/storage/v1/object/public/${encodeURIComponent(cfg.bucket)}/${cleanPath}`;
-
-  if (downloadFileName) {
-    return `${baseUrl}?download=${encodeURIComponent(downloadFileName)}`;
-  }
-  return baseUrl;
+  return buildSupabasePublicUrl(cfg.url, cfg.bucket, storagePath, { downloadFileName });
 }
 
-export async function uploadToSupabaseStorage(storagePath, filePathOrBuffer, contentType) {
+export async function uploadToSupabaseStorage(
+  storagePath,
+  filePathOrBuffer,
+  contentType,
+  { preferredPoolIndex } = {}
+) {
   if (isExternalStorageConfigured()) {
     return uploadToExternalStorage(storagePath, filePathOrBuffer, contentType);
   }
 
-  const admin = getSupabaseAdminClient();
-  const { bucket } = getSupabaseConfig();
   const body = Buffer.isBuffer(filePathOrBuffer)
     ? filePathOrBuffer
     : await fs.readFile(filePathOrBuffer);
 
-  const { error } = await admin.storage.from(bucket).upload(storagePath, body, {
-    contentType,
-    upsert: true,
-    cacheControl: '31536000',
-  });
-
-  if (error) {
-    throw new Error(`Supabase Storage upload failed: ${error.message}`);
+  const writablePools = getSupabaseStoragePools().filter((p) => p.url && p.secretKey);
+  if (writablePools.length === 0) {
+    getSupabaseAdminClient(); // Throws the standard 503 error
   }
-  return storagePath;
+
+  let orderedPools = [...writablePools];
+  if (writablePools.length > 1) {
+    if (preferredPoolIndex) {
+      orderedPools.sort((a, b) =>
+        a.index === preferredPoolIndex ? -1 : b.index === preferredPoolIndex ? 1 : a.index - b.index
+      );
+    } else {
+      const usage = await estimatePoolUsageBytes();
+      const softLimit = getSupabasePoolSoftLimitBytes();
+      const underLimit = writablePools.filter(
+        (p) => (usage.get(p.index) || 0) + body.length <= softLimit
+      );
+      const overLimit = writablePools.filter(
+        (p) => (usage.get(p.index) || 0) + body.length > softLimit
+      );
+      // Prefer pools under the soft limit (in index order), then fall back to the least-used pool
+      overLimit.sort((a, b) => (usage.get(a.index) || 0) - (usage.get(b.index) || 0));
+      orderedPools = [...underLimit, ...overLimit];
+    }
+  }
+
+  let lastError = null;
+  for (const pool of orderedPools) {
+    const client = getPoolAdminClient(pool);
+    const { error } = await client.storage.from(pool.bucket).upload(storagePath, body, {
+      contentType,
+      upsert: true,
+      cacheControl: '31536000',
+    });
+
+    if (!error) {
+      if (poolUsageCache.byIndex.has(pool.index)) {
+        poolUsageCache.byIndex.set(
+          pool.index,
+          (poolUsageCache.byIndex.get(pool.index) || 0) + body.length
+        );
+      }
+      if (pool.isPrimary) {
+        return storagePath;
+      }
+      return buildSupabasePublicUrl(pool.url, pool.bucket, storagePath);
+    }
+    lastError = error;
+  }
+
+  throw new Error(`Supabase Storage upload failed: ${lastError?.message || 'Unknown error'}`);
 }
 
 export async function removeFromSupabaseStorage(paths) {
   const list = (Array.isArray(paths) ? paths : [paths]).filter(Boolean);
   if (list.length === 0) return;
 
-  const externalUrls = list.filter((p) => /^https?:\/\//i.test(p));
-  const supabasePaths = list.filter((p) => !/^https?:\/\//i.test(p));
+  const externalUrls = [];
+  const primaryPaths = [];
+  const extraPoolRemovals = new Map();
+
+  for (const item of list) {
+    if (/^https?:\/\//i.test(item)) {
+      const matched = matchExtraSupabasePoolUrl(item);
+      if (matched) {
+        const entry = extraPoolRemovals.get(matched.pool.index) || {
+          pool: matched.pool,
+          paths: [],
+        };
+        entry.paths.push(matched.relativePath);
+        extraPoolRemovals.set(matched.pool.index, entry);
+      } else {
+        externalUrls.push(item);
+      }
+    } else {
+      primaryPaths.push(item);
+    }
+  }
 
   if (externalUrls.length > 0) {
     await removeFromExternalStorage(externalUrls).catch(() => {});
   }
-  if (supabasePaths.length > 0 && canWriteSupabase()) {
+  if (primaryPaths.length > 0 && canWriteSupabase()) {
     const admin = getSupabaseAdminClient();
     const { bucket } = getSupabaseConfig();
-    await admin.storage.from(bucket).remove(supabasePaths).catch(() => {});
+    await admin.storage.from(bucket).remove(primaryPaths).catch(() => {});
   }
+  for (const { pool, paths: poolPaths } of extraPoolRemovals.values()) {
+    if (pool.secretKey && poolPaths.length > 0) {
+      try {
+        const client = getPoolAdminClient(pool);
+        await client.storage.from(pool.bucket).remove(poolPaths).catch(() => {});
+      } catch {
+        // Best-effort cleanup
+      }
+    }
+  }
+  resetPoolUsageCache();
 }
