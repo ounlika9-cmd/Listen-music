@@ -411,17 +411,25 @@ export async function generateLyricsWithAi(track, { existingLyrics = '' } = {}) 
 
   const prompt = buildAiLyricsPrompt(track, existingLyrics);
   const modelsToTry = [cfg.model];
-  if (cfg.model !== 'gemini-2.0-flash') {
-    modelsToTry.push('gemini-2.0-flash');
+  if (cfg.model !== 'gemini-3.5-flash-lite') {
+    modelsToTry.push('gemini-3.5-flash-lite');
   }
 
   let lastError = null;
   for (const model of modelsToTry) {
-    const endpoint = `${cfg.apiBaseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+    const endpoint = `${cfg.apiBaseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+    const generationConfig = {
+      temperature: 0.1,
+      maxOutputTokens: 4096,
+      ...(!/lite/i.test(model) ? { thinkingConfig: { thinkingBudget: 0 } } : {}),
+    };
     try {
       const res = await fetch(endpoint, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': cfg.apiKey,
+        },
         body: JSON.stringify({
           contents: [
             {
@@ -436,12 +444,9 @@ export async function generateLyricsWithAi(track, { existingLyrics = '' } = {}) 
               ],
             },
           ],
-          generationConfig: {
-            temperature: 0.2,
-            maxOutputTokens: 4096,
-          },
+          generationConfig,
         }),
-        signal: AbortSignal.timeout(55000),
+        signal: AbortSignal.timeout(45000),
       });
 
       if (!res.ok) {
