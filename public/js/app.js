@@ -24,6 +24,7 @@ const state = {
   syncProgressDone: 0,
   syncProgressTotal: 0,
   mixArtists: localStorage.getItem('sorasound_mix_artists') !== 'false',
+  showLyrics: localStorage.getItem('sorasound_show_lyrics') !== 'false',
   autoAiLyrics: localStorage.getItem('sorasound_auto_ai_lyrics') !== 'false',
   aiLyricsTrackId: null,
   autoAiAttempted: new Set(),
@@ -139,6 +140,8 @@ const els = {
   speedLabel: document.getElementById('speed-label'),
   speedChips: document.querySelectorAll('.speed-pills .chip'),
   karaokeBtn: document.getElementById('karaoke-btn'),
+  lyricsToggleBtn: document.getElementById('lyrics-toggle-btn'),
+  lyricsPanel: document.getElementById('lyrics-panel'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
   lyricsFetchBtn: document.getElementById('lyrics-fetch-btn'),
   lyricsAutoBtn: document.getElementById('lyrics-auto-btn'),
@@ -338,6 +341,7 @@ function applyLanguage() {
   if (els.karaokeBtn) {
     els.karaokeBtn.textContent = t('karaokeBtn');
   }
+  updateLyricsVisibilityUI();
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
   if (els.lyricsAutoBtn) {
@@ -1358,7 +1362,35 @@ function updateNowPlayingUI() {
   renderQueue();
 }
 
+function updateLyricsVisibilityUI() {
+  if (els.lyricsPanel) {
+    els.lyricsPanel.classList.toggle('hidden', !state.showLyrics);
+  }
+  if (els.lyricsToggleBtn) {
+    els.lyricsToggleBtn.classList.toggle('active', state.showLyrics);
+    els.lyricsToggleBtn.textContent = state.showLyrics ? t('lyricsToggleOn') : t('lyricsToggleOff');
+  }
+}
+
+function setLyricsVisibility(visible, { silent = false } = {}) {
+  state.showLyrics = Boolean(visible);
+  localStorage.setItem('sorasound_show_lyrics', String(state.showLyrics));
+  updateLyricsVisibilityUI();
+  if (state.showLyrics) {
+    renderLyrics();
+    requestAnimationFrame(() => updateActiveLyricLine({ forceScroll: true }));
+    scheduleAutoAiLyrics();
+  } else if (state.autoAiTimerId) {
+    clearTimeout(state.autoAiTimerId);
+    state.autoAiTimerId = null;
+  }
+  if (!silent) {
+    showToast(state.showLyrics ? t('lyricsShownToast') : t('lyricsHiddenToast'));
+  }
+}
+
 function renderLyrics() {
+  updateLyricsVisibilityUI();
   if (!els.lyricsBody) return;
   const track = player.currentTrack;
   els.lyricsBody.innerHTML = '';
@@ -1476,7 +1508,7 @@ function scheduleAutoAiLyrics() {
     state.autoAiTimerId = null;
   }
   const track = player.currentTrack;
-  if (!track || track.lyrics || !state.autoAiLyrics) return;
+  if (!track || track.lyrics || !state.showLyrics || !state.autoAiLyrics) return;
   if (!state.health?.ai?.lyricsEnabled) return;
   if (navigator.onLine === false) return;
   if (state.aiLyricsTrackId || state.autoAiAttempted.has(track.id)) return;
@@ -1907,6 +1939,9 @@ function bindEvents() {
 
   els.miniOpenSheet.addEventListener('click', openNowPlayingSheet);
   els.miniLyricsBtn?.addEventListener('click', () => {
+    if (!state.showLyrics) {
+      setLyricsVisibility(true, { silent: true });
+    }
     openNowPlayingSheet();
     setTimeout(() => {
       document.getElementById('lyrics-panel')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -1929,6 +1964,9 @@ function bindEvents() {
   });
   els.sheetOfflineBtn.addEventListener('click', () => {
     if (player.currentTrack) toggleOffline(player.currentTrack);
+  });
+  els.lyricsToggleBtn?.addEventListener('click', () => {
+    setLyricsVisibility(!state.showLyrics);
   });
   els.lyricsFetchBtn.addEventListener('click', () => handleFetchLyrics(player.currentTrack));
   els.lyricsAutoBtn?.addEventListener('click', () => {

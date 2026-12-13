@@ -1306,6 +1306,19 @@ input {
   flex-wrap: wrap;
 }
 
+.sheet-extra-toggles {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.lyrics-toggle-btn.active {
+  background: rgba(245, 158, 11, 0.2);
+  border-color: rgba(245, 158, 11, 0.55);
+  color: #fde68a;
+}
+
 .karaoke-btn.active {
   background: rgba(16, 185, 129, 0.2);
   border-color: rgba(16, 185, 129, 0.55);
