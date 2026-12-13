@@ -75,6 +75,8 @@ const els = {
   cloudStorageText: document.getElementById('cloud-storage-text'),
   cloudStoragePct: document.getElementById('cloud-storage-pct'),
   cloudStorageFill: document.getElementById('cloud-storage-fill'),
+  artistHeader: document.getElementById('artist-header'),
+  artistGrid: document.getElementById('artist-grid'),
   trackList: document.getElementById('track-list'),
   libraryEmpty: document.getElementById('library-empty'),
   emptyTitle: document.getElementById('empty-title'),
@@ -411,8 +413,10 @@ function renderOfflineBanner() {
   }
 
   const isFilteredView =
-    (state.activeFilter !== 'all' && state.activeFilter !== 'offline') ||
-    Boolean(state.searchQuery.trim());
+    (state.activeFilter !== 'all' &&
+      state.activeFilter !== 'offline' &&
+      state.activeFilter !== 'artists') ||
+    (state.activeFilter !== 'artists' && Boolean(state.searchQuery.trim()));
   if (isFilteredView) {
     const viewTracks = getFilteredTracks();
     const viewMissing = viewTracks.filter((tr) => !state.offlineIds.has(tr.id));
@@ -584,19 +588,65 @@ function getFilteredTracks() {
   return list;
 }
 
+const ARTIST_PORTRAITS = [
+  { match: ['វណ្ណដា', 'vannda'], src: '/images/artists/vannda.jpg' },
+  { match: ['សុគន្ធ និសា', 'សុគន្ធនីសា', 'sokun nisa'], src: '/images/artists/sokun-nisa.jpg' },
+  { match: ['មាស សុខសោភា', 'meas soksophea'], src: '/images/artists/meas-soksophea.jpg' },
+  { match: ['វ៉ាន់ នីឡា', 'វ៉ាន់នីឡា', 'vanilla'], src: '/images/artists/vann-nila.jpg' },
+  { match: ['អ៊ីវ៉ា', 'eva'], src: '/images/artists/eva.jpg' },
+  { match: ['ពេជ្រ សោភា', 'pich sophea'], src: '/images/artists/pich-sophea.jpg' },
+  { match: ['ពេជ្រ សូលីកា', 'pich solika'], src: '/images/artists/pich-solika.jpg' },
+  { match: ['ស៊ូ ស៊ីរីកា', 'sou siryka'], src: '/images/artists/sou-siryka.jpg' },
+  { match: ['ឱក សុគន្ធកញ្ញា', 'aok sokunkanha'], src: '/images/artists/aok-sokunkanha.jpg' },
+  { match: ['jennie', 'blackpink'], src: '/images/artists/jennie.jpg' },
+  { match: ['គៀត សុវណ្ណាឡាង', 'kiet sovannalang'], src: '/images/artists/kiet-sovannalang.jpg' },
+];
+
+function getPlaylistPortraitUrl(playlist) {
+  const lower = String(playlist?.name || '').toLowerCase();
+  for (const item of ARTIST_PORTRAITS) {
+    if (item.match.some((m) => lower.includes(m.toLowerCase()))) {
+      return item.src;
+    }
+  }
+  const trackMap = new Map(state.tracks.map((tr) => [tr.id, tr]));
+  for (const tid of playlist?.trackIds || []) {
+    const tr = trackMap.get(tid);
+    if (tr) return getTrackCoverUrl(tr);
+  }
+  return '/icons/icon-192.png';
+}
+
+function isArtistPlaylistSelected() {
+  return (
+    state.activeFilter !== 'all' &&
+    state.activeFilter !== 'favorites' &&
+    state.activeFilter !== 'offline' &&
+    state.activeFilter !== 'artists'
+  );
+}
+
 function renderFilters() {
   els.filterStrip.innerHTML = '';
+  const inArtistsFlow = state.activeFilter === 'artists' || isArtistPlaylistSelected();
+
   const items = [
-    { id: 'all', label: `${t('filterAll')} (${state.tracks.length})` },
-    { id: 'favorites', label: t('filterFavorites') },
-    { id: 'offline', label: `${t('filterOffline')} (${state.offlineIds.size})` },
-    ...state.playlists.map((p) => ({ id: p.id, label: `${p.name} (${p.trackIds.length})` })),
+    { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' },
+    {
+      id: 'artists',
+      label: `${t('filterArtists')} (${state.playlists.length})`,
+      extraClass: 'artists-chip',
+      active: inArtistsFlow,
+    },
+    { id: 'favorites', label: t('filterFavorites'), extraClass: '' },
+    { id: 'offline', label: `${t('filterOffline')} (${state.offlineIds.size})`, extraClass: '' },
   ];
 
   for (const item of items) {
+    const isActive = item.active !== undefined ? item.active : state.activeFilter === item.id;
     const btn = el('button', {
       type: 'button',
-      className: `chip ${state.activeFilter === item.id ? 'active' : ''}`,
+      className: `chip ${item.extraClass} ${isActive ? 'active' : ''}`.trim(),
       textContent: item.label,
       onClick: () => {
         state.activeFilter = item.id;
@@ -630,6 +680,136 @@ function renderFilters() {
   els.filterStrip.appendChild(addPlBtn);
 }
 
+function renderArtistDirectory() {
+  if (!els.artistGrid) return;
+  els.artistGrid.innerHTML = '';
+  els.artistGrid.classList.remove('hidden');
+  if (els.artistHeader) els.artistHeader.classList.add('hidden');
+  els.trackList.innerHTML = '';
+  els.trackList.classList.add('hidden');
+
+  const q = state.searchQuery.trim().toLowerCase();
+  const sorted = [...state.playlists]
+    .sort((a, b) => (b.trackIds?.length || 0) - (a.trackIds?.length || 0))
+    .filter((pl) => !q || String(pl.name || '').toLowerCase().includes(q));
+
+  if (sorted.length === 0) {
+    if (state.playlists.length > 0) {
+      els.libraryEmpty.classList.add('hidden');
+      els.artistGrid.appendChild(
+        el('div', {
+          className: 'artist-empty-state',
+          textContent: t('artistsEmptySearch'),
+        })
+      );
+      return;
+    }
+    els.artistGrid.classList.add('hidden');
+    els.libraryEmpty.classList.remove('hidden');
+    return;
+  }
+
+  els.libraryEmpty.classList.add('hidden');
+  for (const pl of sorted) {
+    const photoUrl = getPlaylistPortraitUrl(pl);
+    const img = el('img', {
+      className: 'artist-avatar',
+      src: photoUrl,
+      alt: pl.name,
+      loading: 'lazy',
+      onError: (e) => {
+        if (!e.target.dataset.fallback) {
+          e.target.dataset.fallback = '1';
+          e.target.src = '/icons/icon-192.png';
+        }
+      },
+    });
+
+    const card = el(
+      'button',
+      {
+        type: 'button',
+        className: 'artist-card',
+        onClick: () => {
+          state.activeFilter = pl.id;
+          state.searchQuery = '';
+          if (els.librarySearch) els.librarySearch.value = '';
+          renderFilters();
+          renderOfflineBanner();
+          renderTracks();
+        },
+      },
+      [
+        el('div', { className: 'artist-avatar-wrap' }, [img]),
+        el('div', { className: 'artist-card-name', textContent: pl.name }),
+        el('span', {
+          className: 'artist-card-count',
+          textContent: `${pl.trackIds.length} ${t('tracksCount')}`,
+        }),
+      ]
+    );
+    els.artistGrid.appendChild(card);
+  }
+}
+
+function renderSelectedArtistHeader(tracks) {
+  if (!els.artistHeader) return;
+  const pl = isArtistPlaylistSelected()
+    ? state.playlists.find((p) => p.id === state.activeFilter)
+    : null;
+  if (!pl) {
+    els.artistHeader.classList.add('hidden');
+    els.artistHeader.innerHTML = '';
+    return;
+  }
+
+  els.artistHeader.innerHTML = '';
+  els.artistHeader.classList.remove('hidden');
+
+  const backBtn = el('button', {
+    type: 'button',
+    className: 'artist-back-btn',
+    textContent: t('artistsBackBtn'),
+    onClick: () => {
+      state.activeFilter = 'artists';
+      renderFilters();
+      renderOfflineBanner();
+      renderTracks();
+    },
+  });
+
+  const avatar = el('img', {
+    className: 'artist-header-avatar',
+    src: getPlaylistPortraitUrl(pl),
+    alt: pl.name,
+    onError: (e) => {
+      if (!e.target.dataset.fallback) {
+        e.target.dataset.fallback = '1';
+        e.target.src = '/icons/icon-192.png';
+      }
+    },
+  });
+
+  const meta = el('div', { className: 'artist-header-meta' }, [
+    el('h2', { textContent: pl.name }),
+    el('span', { textContent: `${tracks.length} ${t('tracksCount')}` }),
+  ]);
+
+  const left = el('div', { className: 'artist-header-left' }, [backBtn, avatar, meta]);
+  els.artistHeader.appendChild(left);
+
+  if (tracks.length > 0) {
+    els.artistHeader.appendChild(
+      el('button', {
+        type: 'button',
+        className: 'btn btn-primary artist-play-all-btn',
+        textContent: t('artistsPlayAllBtn'),
+        onClick: () => player.setQueue(tracks, tracks[0].id),
+      })
+    );
+  }
+}
+
 async function handleCreatePlaylist() {
   const name = window.prompt(t('playlistPrompt'));
   if (!name || !name.trim()) return;
@@ -641,6 +821,7 @@ async function handleCreatePlaylist() {
     state.playlists.push(playlist);
     state.activeFilter = playlist.id;
     renderFilters();
+    renderOfflineBanner();
     renderTracks();
   } catch (err) {
     showToast(err.message);
@@ -648,7 +829,16 @@ async function handleCreatePlaylist() {
 }
 
 function renderTracks() {
+  if (state.activeFilter === 'artists') {
+    renderArtistDirectory();
+    return;
+  }
+
+  if (els.artistGrid) els.artistGrid.classList.add('hidden');
+  els.trackList.classList.remove('hidden');
+
   const tracks = getFilteredTracks();
+  renderSelectedArtistHeader(tracks);
   els.trackList.innerHTML = '';
 
   const showEmpty = state.tracks.length === 0 || tracks.length === 0;
@@ -1904,8 +2094,10 @@ function bindEvents() {
 
   els.offlineSyncBtn.addEventListener('click', () => {
     const isFilteredView =
-      (state.activeFilter !== 'all' && state.activeFilter !== 'offline') ||
-      Boolean(state.searchQuery.trim());
+      (state.activeFilter !== 'all' &&
+        state.activeFilter !== 'offline' &&
+        state.activeFilter !== 'artists') ||
+      (state.activeFilter !== 'artists' && Boolean(state.searchQuery.trim()));
     syncAllTracksOffline(isFilteredView ? getFilteredTracks() : state.tracks);
   });
 
@@ -2092,12 +2284,16 @@ function bindEvents() {
 
   player.addEventListener('trackchange', () => {
     updateNowPlayingUI();
-    renderTracks();
+    if (state.activeFilter !== 'artists') {
+      renderTracks();
+    }
     scheduleAutoAiLyrics();
   });
   player.addEventListener('statechange', () => {
     updatePlayIcons();
-    renderTracks();
+    if (state.activeFilter !== 'artists') {
+      renderTracks();
+    }
   });
   player.addEventListener('timeupdate', updateTimeUI);
   player.addEventListener('queuechange', renderQueue);
