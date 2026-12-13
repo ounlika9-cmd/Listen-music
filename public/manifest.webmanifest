@@ -1,7 +1,7 @@
 {
-  "name": "SoraSound · សូរស័ព្ទ Music & YT MP3",
-  "short_name": "SoraSound",
-  "description": "Mobile-first music player with background lock-screen playback and YouTube to MP3 converter",
+  "name": "ស្តាប់តន្ត្រី",
+  "short_name": "ស្តាប់តន្ត្រី",
+  "description": "កម្មវិធីចាក់ចម្រៀងបិទអេក្រង់នៅតែលឺ និងបំប្លែង YouTube ទៅជាសំឡេង",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -1,6 +1,6 @@
 export const TRANSLATIONS = {
   km: {
-    appTitle: 'សូរស័ព្ទ',
+    appTitle: 'ស្តាប់តន្ត្រី',
     appSubtitle: 'ចាក់ចម្រៀងបិទអេក្រង់ & បំប្លែង YouTube',
     tabLibrary: 'បណ្ណាល័យ',
     tabConvert: 'YouTube → MP3',
@@ -128,7 +128,7 @@ export const TRANSLATIONS = {
     karaokeOffToast: 'បិទខារ៉ាអូខេ៖ ត្រឡប់ទៅសំឡេងដើម',
   },
   en: {
-    appTitle: 'SoraSound',
+    appTitle: 'ស្តាប់តន្ត្រី',
     appSubtitle: 'Background Music Player & YT → MP3',
     tabLibrary: 'Library',
     tabConvert: 'YT → MP3',

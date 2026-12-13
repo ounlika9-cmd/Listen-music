@@ -1,24 +1,35 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
   <defs>
-    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#131824"/>
-      <stop offset="100%" stop-color="#090B10"/>
+    <radialGradient id="bg" cx="50%" cy="45%" r="65%">
+      <stop offset="0%" stop-color="#1A2238"/>
+      <stop offset="100%" stop-color="#090B12"/>
+    </radialGradient>
+    <linearGradient id="gold" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FCD34D"/>
+      <stop offset="50%" stop-color="#F59E0B"/>
+      <stop offset="100%" stop-color="#EA580C"/>
     </linearGradient>
-    <linearGradient id="accent" x1="0%" y1="0%" x2="100%" y2="100%">
-      <stop offset="0%" stop-color="#F59E0B"/>
-      <stop offset="55%" stop-color="#F97316"/>
+    <linearGradient id="noteGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="55%" stop-color="#FB923C"/>
       <stop offset="100%" stop-color="#10B981"/>
+    </linearGradient>
+    <linearGradient id="waveGrad" x1="0%" y1="0%" x2="0%" y2="100%">
+      <stop offset="0%" stop-color="#10B981"/>
+      <stop offset="100%" stop-color="#F59E0B"/>
     </linearGradient>
   </defs>
   <rect width="512" height="512" rx="112" fill="url(#bg)"/>
-  <circle cx="256" cy="256" r="168" fill="none" stroke="url(#accent)" stroke-width="14" opacity="0.28"/>
-  <circle cx="256" cy="256" r="126" fill="none" stroke="url(#accent)" stroke-width="8" opacity="0.5"/>
-  <g fill="url(#accent)">
-    <rect x="148" y="216" width="24" height="80" rx="12"/>
-    <rect x="192" y="164" width="24" height="184" rx="12"/>
-    <rect x="236" y="128" width="24" height="256" rx="12"/>
-    <rect x="280" y="176" width="24" height="160" rx="12"/>
-    <rect x="324" y="204" width="24" height="104" rx="12"/>
-    <rect x="368" y="232" width="20" height="48" rx="10"/>
-  </g>
+  <!-- Soundwave arcs -->
+  <path d="M188 220a76 76 0 0 0 0 84" fill="none" stroke="url(#waveGrad)" stroke-width="10" stroke-linecap="round" opacity="0.65"/>
+  <path d="M164 198a106 106 0 0 0 0 128" fill="none" stroke="#10B981" stroke-width="7" stroke-linecap="round" opacity="0.4"/>
+  <path d="M324 220a76 76 0 0 1 0 84" fill="none" stroke="url(#waveGrad)" stroke-width="10" stroke-linecap="round" opacity="0.65"/>
+  <path d="M348 198a106 106 0 0 1 0 128" fill="none" stroke="#10B981" stroke-width="7" stroke-linecap="round" opacity="0.4"/>
+  <!-- Headphones headband -->
+  <path d="M114 292v-28c0-78 63-142 142-142s142 64 142 142v28" fill="none" stroke="url(#gold)" stroke-width="24" stroke-linecap="round"/>
+  <!-- Left & right earcups -->
+  <rect x="86" y="268" width="54" height="122" rx="27" fill="#182032" stroke="url(#gold)" stroke-width="12"/>
+  <rect x="372" y="268" width="54" height="122" rx="27" fill="#182032" stroke="url(#gold)" stroke-width="12"/>
+  <!-- Center musical eighth-note -->
+  <path d="M266 206v112c0 24-18 40-41 40s-39-14-39-34 16-34 39-34c7 0 13 1 19 4v-94c0-10 8-17 18-14l48 18c16 6 26 22 22 40-4 18-16 32-28 40 4-16 0-32-12-40l-26-16z" fill="url(#noteGrad)"/>
 </svg>

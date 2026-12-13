@@ -1333,11 +1333,11 @@ function updateNowPlayingUI() {
   const coverUrl = getTrackCoverUrl(track);
   els.miniCover.src = coverUrl;
   els.miniTitle.textContent = track.title;
-  els.miniArtist.textContent = track.artist || 'SoraSound';
+  els.miniArtist.textContent = track.artist || 'ស្តាប់តន្ត្រី';
 
   els.sheetCover.src = coverUrl;
   els.sheetTitle.textContent = track.title;
-  els.sheetArtist.textContent = track.artist || 'SoraSound';
+  els.sheetArtist.textContent = track.artist || 'ស្តាប់តន្ត្រី';
   els.sheetFavBtn.classList.toggle('fav-active', Boolean(track.favorite));
   els.sheetOfflineBtn.classList.toggle('offline-active', state.offlineIds.has(track.id));
   els.sheetDownloadLink.href = `/api/stream/${encodeURIComponent(track.id)}?download=1`;

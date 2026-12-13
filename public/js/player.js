@@ -519,8 +519,8 @@ export class BackgroundAudioEngine extends EventTarget {
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title || 'SoraSound',
-        artist: track.artist || 'SoraSound Music',
+        title: track.title || 'ស្តាប់តន្ត្រី',
+        artist: track.artist || 'ស្តាប់តន្ត្រី',
         album: track.album || 'YouTube MP3',
         artwork: [
           { src: artworkUrl, sizes: '96x96', type: 'image/jpeg' },

@@ -1,4 +1,4 @@
-# សូរស័ព្ទ · SoraSound Music Player & YouTube → MP3
+# ស្តាប់តន្ត្រី · Music Player & YouTube → Audio
 
 កម្មវិធីចាក់ចម្រៀងបែប Mobile-First PWA ដែលគាំទ្រការចាក់ចម្រៀង **ទោះបិទអេក្រង់ទូរស័ព្ទក៏នៅតែលឺ** និងមានមុខងារ **បំប្លែងវីដេអូ YouTube ទៅជា MP3**។
 
