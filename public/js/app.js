@@ -600,6 +600,7 @@ const ARTIST_PORTRAITS = [
   { match: ['ឱក សុគន្ធកញ្ញា', 'aok sokunkanha'], src: '/images/artists/aok-sokunkanha.jpg' },
   { match: ['jennie', 'blackpink'], src: '/images/artists/jennie.jpg' },
   { match: ['គៀត សុវណ្ណាឡាង', 'kiet sovannalang'], src: '/images/artists/kiet-sovannalang.jpg' },
+  { match: ['ព្រាប សុវត្ថិ', 'preap sovath'], src: '/images/artists/preap-sovath.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
 
