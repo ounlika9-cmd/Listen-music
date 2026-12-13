@@ -602,6 +602,7 @@ const ARTIST_PORTRAITS = [
   { match: ['គៀត សុវណ្ណាឡាង', 'kiet sovannalang'], src: '/images/artists/kiet-sovannalang.jpg' },
   { match: ['ព្រាប សុវត្ថិ', 'preap sovath'], src: '/images/artists/preap-sovath.jpg' },
   { match: ['ទេព បូព្រឹក', 'ទេព បូព្រឹក្ស', 'tep boprek'], src: '/images/artists/tep-boprek.jpg' },
+  { match: ['សុខ ពិសី', 'សុខពិសី', 'sok pisey'], src: '/images/artists/sok-pisey.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
 
