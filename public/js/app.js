@@ -603,6 +603,7 @@ const ARTIST_PORTRAITS = [
   { match: ['ព្រាប សុវត្ថិ', 'preap sovath'], src: '/images/artists/preap-sovath.jpg' },
   { match: ['ទេព បូព្រឹក', 'ទេព បូព្រឹក្ស', 'tep boprek'], src: '/images/artists/tep-boprek.jpg' },
   { match: ['សុខ ពិសី', 'សុខពិសី', 'sok pisey'], src: '/images/artists/sok-pisey.jpg' },
+  { match: ['ខេមរៈ សិរីមន្ត', 'ខេមរះ', 'khemarak sereymun'], src: '/images/artists/khemarak-sereymun.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
 
