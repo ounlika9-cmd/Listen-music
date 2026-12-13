@@ -1397,6 +1397,77 @@ button.lyric-line:hover {
   line-height: 1.65;
 }
 
+.ai-chip {
+  background: linear-gradient(135deg, rgba(245, 158, 11, 0.22), rgba(16, 185, 129, 0.22));
+  border-color: rgba(245, 158, 11, 0.45);
+  color: #fef3c7;
+}
+
+.ai-chip:hover:not(:disabled) {
+  border-color: var(--accent);
+}
+
+.ai-chip:disabled {
+  opacity: 0.6;
+  cursor: wait;
+}
+
+.lyrics-empty-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.lyrics-ai-cta {
+  padding: 9px 14px;
+  font-size: 0.84rem;
+}
+
+.lyrics-ai-loading {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border-radius: 12px;
+  background: rgba(245, 158, 11, 0.08);
+  border: 1px solid rgba(245, 158, 11, 0.28);
+  color: #fde68a;
+  font-size: 0.84rem;
+}
+
+.ai-eq-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.ai-eq-bars span {
+  width: 3px;
+  border-radius: 99px;
+  background: linear-gradient(180deg, #10b981, #f59e0b);
+  animation: aiEqPulse 0.9s ease-in-out infinite alternate;
+}
+
+.ai-eq-bars span:nth-child(2) {
+  animation-delay: 0.2s;
+}
+
+.ai-eq-bars span:nth-child(3) {
+  animation-delay: 0.4s;
+}
+
+@keyframes aiEqPulse {
+  from {
+    height: 5px;
+  }
+  to {
+    height: 18px;
+  }
+}
+
 .queue-panel {
   margin-top: 6px;
   padding: 14px;

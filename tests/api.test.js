@@ -26,6 +26,10 @@ delete process.env.OBJECT_STORAGE_ACCESS_KEY_ID;
 delete process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
 delete process.env.OBJECT_STORAGE_PUBLIC_URL;
 delete process.env.OBJECT_STORAGE_CAPACITY_GB;
+delete process.env.GEMINI_API_KEY;
+delete process.env.GOOGLE_API_KEY;
+delete process.env.GEMINI_MODEL;
+delete process.env.GEMINI_API_BASE_URL;
 
 const { TEMP_DIR, ensureStorageDirs, getExternalStorageConfig, getSupabaseStoragePools, resolveBinary } =
   await import('../server/config.js');
@@ -42,7 +46,9 @@ const { buildSupabasePublicUrl, getPublicStorageUrl, matchExtraSupabasePoolUrl }
   '../server/supabaseClient.js'
 );
 const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/youtubeService.js');
-const { cleanTrackTitleForSearch, extractLyricsFromDescription } = await import('../server/lyricsService.js');
+const { cleanTrackTitleForSearch, extractLyricsFromDescription, sanitizeAiLrcOutput } = await import(
+  '../server/lyricsService.js'
+);
 const { interleaveByArtist, normalizeArtistKey, parseLyrics } = await import('../public/js/queueHelpers.js');
 
 const execFileAsync = promisify(execFile);
@@ -440,6 +446,10 @@ test('External S3-compatible (R2/B2) object storage signs PUT/HEAD/DELETE, auto-
     delete process.env.OBJECT_STORAGE_SECRET_ACCESS_KEY;
     delete process.env.OBJECT_STORAGE_PUBLIC_URL;
     delete process.env.OBJECT_STORAGE_CAPACITY_GB;
+delete process.env.GEMINI_API_KEY;
+delete process.env.GOOGLE_API_KEY;
+delete process.env.GEMINI_MODEL;
+delete process.env.GEMINI_API_BASE_URL;
     s3Server.close();
     appServer.close();
   });
@@ -548,4 +558,115 @@ test('Multi-Supabase storage pool detects extra projects, matches pool URLs, and
   assert.equal(health.cloud.storageProviderLabel, 'Supabase ×2');
   assert.equal(health.cloud.storageCapacityGb, 2);
   assert.equal(health.cloud.supabasePoolCount, 2);
+});
+
+test('Gemini AI lyrics transcribes audio directly to synced LRC and saves to track', async (t) => {
+  ensureStorageDirs();
+
+  let receivedMime = null;
+  let receivedAudioBytes = 0;
+  const mockGemini = express();
+  mockGemini.use(express.json({ limit: '5mb' }));
+  mockGemini.post(/^\/v1beta\/models\/[^/]+:generateContent$/, (req, res) => {
+    const parts = req.body?.contents?.[0]?.parts || [];
+    const audioPart = parts.find((p) => p.inline_data);
+    receivedMime = audioPart?.inline_data?.mime_type || null;
+    receivedAudioBytes = audioPart?.inline_data?.data
+      ? Buffer.from(audioPart.inline_data.data, 'base64').length
+      : 0;
+    res.json({
+      candidates: [
+        {
+          content: {
+            parts: [
+              {
+                text: [
+                  '```lrc',
+                  '[0:00.5] សួស្តីស្តាប់តន្ត្រី',
+                  '[00:01.25] ទំនុកច្រៀងអេអាយសរសេរផ្ទាល់',
+                  '[00:02.00] ជួរទីបីរត់តាមភ្លេង',
+                  '[09:59.00] Out of range hallucination',
+                  '```',
+                ].join('\n'),
+              },
+            ],
+          },
+        },
+      ],
+    });
+  });
+
+  const geminiServer = await new Promise((resolve) => {
+    const s = mockGemini.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const app = await createApp();
+  const appServer = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  const sampleMp3 = path.join(TEMP_DIR, 'sample-ai-lyrics.mp3');
+  let createdTrackId = null;
+
+  t.after(async () => {
+    delete process.env.GEMINI_API_KEY;
+    delete process.env.GEMINI_MODEL;
+    delete process.env.GEMINI_API_BASE_URL;
+    if (createdTrackId) {
+      await fetch(`http://127.0.0.1:${appServer.address().port}/api/tracks/${createdTrackId}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    }
+    await fs.unlink(sampleMp3).catch(() => {});
+    geminiServer.close();
+    appServer.close();
+  });
+
+  const sanitized = sanitizeAiLrcOutput('```lrc\n[0:5.2] Line A\n[00:10] Line B\n[00:15.50] Line C\n```', 60);
+  assert.equal(sanitized, '[00:05.20] Line A\n[00:10.00] Line B\n[00:15.50] Line C');
+
+  const geminiUrl = `http://127.0.0.1:${geminiServer.address().port}`;
+  const appUrl = `http://127.0.0.1:${appServer.address().port}`;
+
+  process.env.GEMINI_API_KEY = 'test-gemini-key';
+  process.env.GEMINI_MODEL = 'gemini-2.5-flash';
+  process.env.GEMINI_API_BASE_URL = geminiUrl;
+
+  const health = await (await fetch(`${appUrl}/api/health`)).json();
+  assert.equal(health.ai.lyricsEnabled, true);
+  assert.equal(health.ai.provider, 'gemini');
+
+  const ffmpeg = resolveBinary('ffmpeg');
+  await execFileAsync(ffmpeg, [
+    '-y',
+    '-f',
+    'lavfi',
+    '-i',
+    'sine=frequency=440:duration=2',
+    '-b:a',
+    '64k',
+    sampleMp3,
+  ]);
+  const mp3Bytes = await fs.readFile(sampleMp3);
+  const form = new FormData();
+  form.append('files', new Blob([mp3Bytes], { type: 'audio/mpeg' }), 'AI_Test.mp3');
+
+  const uploadRes = await fetch(`${appUrl}/api/tracks/upload`, { method: 'POST', body: form });
+  assert.equal(uploadRes.status, 201);
+  const { tracks } = await uploadRes.json();
+  createdTrackId = tracks[0].id;
+
+  const aiRes = await fetch(`${appUrl}/api/tracks/${createdTrackId}/lyrics/fetch`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ mode: 'ai' }),
+  });
+  assert.equal(aiRes.status, 200);
+  const aiData = await aiRes.json();
+  assert.equal(aiData.found, true);
+  assert.equal(aiData.source, 'gemini_ai');
+  assert.equal(aiData.aiGenerated, true);
+  assert.equal(receivedMime, 'audio/mpeg');
+  assert.equal(receivedAudioBytes, mp3Bytes.length);
+  assert.equal(aiData.track.lyrics.includes('[00:00.50] សួស្តីស្តាប់តន្ត្រី'), true);
+  assert.equal(aiData.track.lyrics.includes('Out of range hallucination'), false);
 });

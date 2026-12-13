@@ -14,6 +14,7 @@ import {
   getAppPasscode,
   getConverterApiUrl,
   getExternalStorageConfig,
+  getGeminiConfig,
   getLanUrls,
   getSupabaseStoragePools,
   isVercelRuntime,
@@ -228,6 +229,7 @@ export function createApiRouter() {
     }
 
     const externalStorage = getExternalStorageConfig();
+    const gemini = getGeminiConfig();
     const supabaseConfigured = isSupabaseConfigured();
     if (supabaseConfigured && !externalStorage.configured) {
       touchExtraSupabasePools();
@@ -267,6 +269,11 @@ export function createApiRouter() {
         storageProviderLabel,
         storageCapacityGb,
         supabasePoolCount,
+      },
+      ai: {
+        lyricsEnabled: gemini.configured,
+        provider: 'gemini',
+        model: gemini.model,
       },
       tools,
       lanUrls,
@@ -377,24 +384,43 @@ export function createApiRouter() {
     }
   });
 
-  router.post('/tracks/:id/lyrics/fetch', requireWritePasscode, async (req, res, next) => {
+  async function handleLyricsGeneration(req, res, next, forcedMode = null) {
     try {
       const track = await getTrackById(req.params.id);
       if (!track) {
         res.status(404).json({ error: 'Track not found' });
         return;
       }
-      const { lyrics, source } = await findLyricsForTrack(track);
+      const mode = forcedMode || (req.body?.mode === 'ai' ? 'ai' : 'auto');
+      const { lyrics, source, model } = await findLyricsForTrack(track, { mode });
       if (!lyrics) {
         res.json({ found: false, track, source: null });
         return;
       }
       const updated = await updateTrack(track.id, { lyrics });
-      res.json({ found: true, track: updated, source });
+      res.json({
+        found: true,
+        track: updated,
+        source,
+        model: model || null,
+        aiGenerated: source === 'gemini_ai',
+      });
     } catch (err) {
+      if (err?.code === 'AI_NOT_CONFIGURED') {
+        res.status(503).json({ code: err.code, error: err.message });
+        return;
+      }
       next(err);
     }
-  });
+  }
+
+  router.post('/tracks/:id/lyrics/fetch', requireWritePasscode, (req, res, next) =>
+    handleLyricsGeneration(req, res, next, null)
+  );
+
+  router.post('/tracks/:id/lyrics/ai', requireWritePasscode, (req, res, next) =>
+    handleLyricsGeneration(req, res, next, 'ai')
+  );
 
   router.delete('/tracks/:id', requireWritePasscode, async (req, res, next) => {
     try {

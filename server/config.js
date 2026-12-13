@@ -126,6 +126,22 @@ export function getAppPasscode() {
   return (process.env.APP_PASSCODE || '').trim();
 }
 
+export function getGeminiConfig() {
+  const apiKey = (process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY || '').trim();
+  const model = (process.env.GEMINI_MODEL || 'gemini-2.5-flash').trim() || 'gemini-2.5-flash';
+  const apiBaseUrl = (
+    process.env.GEMINI_API_BASE_URL || 'https://generativelanguage.googleapis.com'
+  )
+    .trim()
+    .replace(/\/+$/, '');
+  return {
+    configured: Boolean(apiKey),
+    apiKey,
+    model,
+    apiBaseUrl,
+  };
+}
+
 export function getConverterApiUrl() {
   const raw = (process.env.CONVERTER_API_URL || '').trim().replace(/\/+$/, '');
   if (!raw) return '';

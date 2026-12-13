@@ -24,6 +24,10 @@ const state = {
   syncProgressDone: 0,
   syncProgressTotal: 0,
   mixArtists: localStorage.getItem('sorasound_mix_artists') !== 'false',
+  autoAiLyrics: localStorage.getItem('sorasound_auto_ai_lyrics') !== 'false',
+  aiLyricsTrackId: null,
+  autoAiAttempted: new Set(),
+  autoAiTimerId: null,
   parsedLyrics: { synced: false, lines: [] },
   activeLyricIndex: -1,
   activeTab: 'library',
@@ -137,6 +141,7 @@ const els = {
   karaokeBtn: document.getElementById('karaoke-btn'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
   lyricsFetchBtn: document.getElementById('lyrics-fetch-btn'),
+  lyricsAutoBtn: document.getElementById('lyrics-auto-btn'),
   lyricsEditBtn: document.getElementById('lyrics-edit-btn'),
   lyricsBody: document.getElementById('lyrics-body'),
   upNextLabel: document.getElementById('up-next-label'),
@@ -335,6 +340,10 @@ function applyLanguage() {
   }
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
+  if (els.lyricsAutoBtn) {
+    els.lyricsAutoBtn.textContent = t('lyricsAutoBtn');
+    els.lyricsAutoBtn.classList.toggle('active', state.autoAiLyrics);
+  }
   els.lyricsEditBtn.textContent = t('lyricsEditBtn');
   els.upNextLabel.textContent = t('upNext');
 
@@ -1355,9 +1364,45 @@ function renderLyrics() {
   els.lyricsBody.innerHTML = '';
   state.activeLyricIndex = -1;
 
+  if (els.lyricsAutoBtn) {
+    els.lyricsAutoBtn.classList.toggle('active', state.autoAiLyrics);
+  }
+  if (els.lyricsFetchBtn) {
+    els.lyricsFetchBtn.disabled = Boolean(track && state.aiLyricsTrackId === track.id);
+  }
+
+  if (track && state.aiLyricsTrackId === track.id) {
+    state.parsedLyrics = { synced: false, lines: [] };
+    const eq = el('span', { className: 'ai-eq-bars', 'aria-hidden': 'true' }, [
+      el('span'),
+      el('span'),
+      el('span'),
+    ]);
+    els.lyricsBody.appendChild(
+      el('div', { className: 'lyrics-ai-loading' }, [
+        eq,
+        el('span', { textContent: t('lyricsSearching') }),
+      ])
+    );
+    return;
+  }
+
   if (!track || !track.lyrics) {
     state.parsedLyrics = { synced: false, lines: [] };
-    els.lyricsBody.appendChild(el('p', { className: 'lyrics-empty', textContent: t('lyricsEmpty') }));
+    const wrap = el('div', { className: 'lyrics-empty-wrap' }, [
+      el('p', { className: 'lyrics-empty', textContent: t('lyricsEmpty') }),
+    ]);
+    if (track) {
+      wrap.appendChild(
+        el('button', {
+          type: 'button',
+          className: 'btn btn-primary lyrics-ai-cta',
+          textContent: t('lyricsAiCta'),
+          onClick: () => handleFetchLyrics(track),
+        })
+      );
+    }
+    els.lyricsBody.appendChild(wrap);
     return;
   }
 
@@ -1417,32 +1462,68 @@ function updateActiveLyricLine() {
   });
 }
 
-async function handleFetchLyrics() {
+function scheduleAutoAiLyrics() {
+  if (state.autoAiTimerId) {
+    clearTimeout(state.autoAiTimerId);
+    state.autoAiTimerId = null;
+  }
   const track = player.currentTrack;
+  if (!track || track.lyrics || !state.autoAiLyrics) return;
+  if (!state.health?.ai?.lyricsEnabled) return;
+  if (navigator.onLine === false) return;
+  if (state.aiLyricsTrackId || state.autoAiAttempted.has(track.id)) return;
+
+  const targetId = track.id;
+  state.autoAiTimerId = setTimeout(() => {
+    state.autoAiTimerId = null;
+    const current = player.currentTrack;
+    if (!current || current.id !== targetId || current.lyrics) return;
+    if (!state.autoAiLyrics || state.aiLyricsTrackId) return;
+    state.autoAiAttempted.add(targetId);
+    handleFetchLyrics(current, { silent: true });
+  }, 2500);
+}
+
+async function handleFetchLyrics(targetTrack = player.currentTrack, { silent = false } = {}) {
+  const track = targetTrack || player.currentTrack;
   if (!track) return;
-  els.lyricsFetchBtn.disabled = true;
-  showToast(t('lyricsSearching'));
+  if (state.aiLyricsTrackId) return;
+
+  const aiEnabled = state.health?.ai?.lyricsEnabled !== false;
+  state.aiLyricsTrackId = track.id;
+  renderLyrics();
+  if (!silent) {
+    showToast(t('lyricsSearching'));
+  }
+
   try {
     const res = await apiJson(`/api/tracks/${encodeURIComponent(track.id)}/lyrics/fetch`, {
       method: 'POST',
+      body: JSON.stringify({ mode: aiEnabled ? 'ai' : 'auto' }),
     });
     if (res.found && res.track) {
       const idx = state.tracks.findIndex((x) => x.id === res.track.id);
       if (idx !== -1) state.tracks[idx] = res.track;
       player.syncUpdatedTrack(res.track);
       saveLibraryCache(state.tracks, state.playlists);
-      renderLyrics();
       if (state.offlineIds.has(res.track.id)) {
         saveTrackOffline(res.track).catch(() => {});
       }
-      showToast(t('lyricsFound'));
-    } else {
+      if (!silent || player.currentTrack?.id === res.track.id) {
+        showToast(t('lyricsFound'));
+      }
+    } else if (!silent) {
       showToast(t('lyricsNotFound'));
     }
   } catch (err) {
-    showToast(err.message);
+    if (!silent) {
+      const msg =
+        /GEMINI_API_KEY/i.test(err?.message || '') ? t('lyricsAiMissingKey') : err.message;
+      showToast(msg);
+    }
   } finally {
-    els.lyricsFetchBtn.disabled = false;
+    state.aiLyricsTrackId = null;
+    renderLyrics();
   }
 }
 
@@ -1840,7 +1921,16 @@ function bindEvents() {
   els.sheetOfflineBtn.addEventListener('click', () => {
     if (player.currentTrack) toggleOffline(player.currentTrack);
   });
-  els.lyricsFetchBtn.addEventListener('click', handleFetchLyrics);
+  els.lyricsFetchBtn.addEventListener('click', () => handleFetchLyrics(player.currentTrack));
+  els.lyricsAutoBtn?.addEventListener('click', () => {
+    state.autoAiLyrics = !state.autoAiLyrics;
+    localStorage.setItem('sorasound_auto_ai_lyrics', String(state.autoAiLyrics));
+    els.lyricsAutoBtn.classList.toggle('active', state.autoAiLyrics);
+    showToast(state.autoAiLyrics ? t('lyricsAutoOnToast') : t('lyricsAutoOffToast'));
+    if (state.autoAiLyrics) {
+      scheduleAutoAiLyrics();
+    }
+  });
   els.lyricsEditBtn.addEventListener('click', openLyricsEditor);
   els.karaokeBtn?.addEventListener('click', async () => {
     try {
@@ -1888,6 +1978,7 @@ function bindEvents() {
   player.addEventListener('trackchange', () => {
     updateNowPlayingUI();
     renderTracks();
+    scheduleAutoAiLyrics();
   });
   player.addEventListener('statechange', () => {
     updatePlayIcons();

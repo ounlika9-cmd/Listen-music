@@ -1,14 +1,36 @@
 import { execFile } from 'node:child_process';
+import fs from 'node:fs/promises';
+import path from 'node:path';
 import { promisify } from 'node:util';
-import { IS_VERCEL, resolveBinary } from './config.js';
+import { AUDIO_DIR, IS_VERCEL, getGeminiConfig, resolveBinary } from './config.js';
+import { getPublicStorageUrl } from './supabaseClient.js';
 import { normalizeYouTubeUrl } from './youtubeService.js';
 
 const execFileAsync = promisify(execFile);
+
+const MIME_BY_EXT = {
+  '.mp3': 'audio/mpeg',
+  '.m4a': 'audio/mp4',
+  '.mp4': 'audio/mp4',
+  '.wav': 'audio/wav',
+  '.ogg': 'audio/ogg',
+  '.flac': 'audio/flac',
+  '.aac': 'audio/aac',
+  '.webm': 'audio/webm',
+  '.opus': 'audio/opus',
+};
+
+const MAX_AI_AUDIO_BYTES = 18 * 1024 * 1024;
 
 const ARTIST_ALIASES = [
   { match: ['ឱក សុគន្ធកញ្ញា', 'aok sokunkanha'], variants: ['ឱក សុគន្ធកញ្ញា', 'Aok Sokunkanha'] },
   { match: ['ពេជ្រ សូលីកា', 'pich solika'], variants: ['Pich Solikah', 'ពេជ្រ សូលីកា', 'Pich Solika'] },
   { match: ['ពេជ្រ សោភា', 'pich sophea'], variants: ['Pich Sophea', 'ពេជ្រ សោភា'] },
+  { match: ['វណ្ណដា', 'vannda'], variants: ['VannDa', 'វណ្ណដា'] },
+  { match: ['វ៉ាន់ នីឡា', 'វ៉ាន់នីឡា', 'vanilla'], variants: ['វ៉ាន់ នីឡា', 'Vanilla'] },
+  { match: ['មាស សុខសោភា', 'meas soksophea'], variants: ['Meas Soksophea', 'មាស សុខសោភា'] },
+  { match: ['អ៊ីវ៉ា', 'eva'], variants: ['អ៊ីវ៉ា', 'Eva'] },
+  { match: ['ស៊ូ ស៊ីរីកា', 'sou siryka'], variants: ['Sou Siryka', 'ស៊ូ ស៊ីរីកា'] },
 ];
 
 export function cleanTrackTitleForSearch(title) {
@@ -248,9 +270,230 @@ export async function searchYouTubeLyricVideos(track) {
   }
 }
 
-export async function findLyricsForTrack(track) {
+export function isAiLyricsConfigured() {
+  return getGeminiConfig().configured;
+}
+
+export function sanitizeAiLrcOutput(rawText, durationSec = 0) {
+  const cleaned = String(rawText || '')
+    .replace(/^```(?:lrc|text|lyrics)?\s*/i, '')
+    .replace(/```\s*$/i, '')
+    .trim();
+
+  if (!cleaned) return null;
+
+  const lines = cleaned.split(/\r?\n/);
+  const lrcLines = [];
+  const plainLines = [];
+  const maxAllowedSec = durationSec > 0 ? durationSec + 15 : Infinity;
+
+  for (const raw of lines) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+
+    // Skip obvious AI preamble / markdown headings
+    if (/^(here\s+(are|is)|note:|lyrics\s*:|#+\s)/i.test(trimmed)) continue;
+
+    const match = trimmed.match(/^\[(\d{1,2}):(\d{1,2})(?:[.:](\d{1,3}))?\]\s*(.*)$/);
+    if (match) {
+      const mins = Number(match[1]);
+      const secs = Number(match[2]);
+      const fracRaw = match[3] || '00';
+      const fracSec = Number(`0.${fracRaw}`);
+      const totalSec = mins * 60 + secs + fracSec;
+      const text = match[4].trim();
+
+      if (!text || /^(\[?instrumental\]?|\[?music\]?|\[?intro\]?|\[?outro\]?|\.\.\.|♪+)$/i.test(text)) {
+        continue;
+      }
+      if (totalSec > maxAllowedSec) continue;
+
+      const normFrac = String(Math.min(99, Math.round(fracSec * 100))).padStart(2, '0');
+      const normTs = `[${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}.${normFrac}]`;
+      lrcLines.push({ time: totalSec, line: `${normTs} ${text}` });
+    } else if (trimmed.length <= 160) {
+      plainLines.push(trimmed);
+    }
+  }
+
+  if (lrcLines.length >= 3) {
+    lrcLines.sort((a, b) => a.time - b.time);
+    return lrcLines.map((x) => x.line).join('\n');
+  }
+
+  if (plainLines.length >= 4) {
+    return plainLines.join('\n');
+  }
+
+  return null;
+}
+
+async function loadTrackAudioForAi(track) {
+  if (track.audioPath) {
+    const publicUrl = getPublicStorageUrl(track.audioPath);
+    if (publicUrl) {
+      const res = await fetch(publicUrl, { signal: AbortSignal.timeout(30000) });
+      if (!res.ok) {
+        throw new Error(`Could not download track audio for AI (HTTP ${res.status})`);
+      }
+      const buffer = Buffer.from(await res.arrayBuffer());
+      const ext = path.extname(track.audioPath.split('?')[0]).toLowerCase();
+      const headerMime = (res.headers.get('content-type') || '').split(';')[0].trim();
+      const mimeType =
+        (headerMime && headerMime.startsWith('audio/') ? headerMime : '') ||
+        MIME_BY_EXT[ext] ||
+        'audio/mp4';
+      return { buffer, mimeType };
+    }
+  }
+
+  if (track.fileName) {
+    const filePath = path.join(AUDIO_DIR, path.basename(track.fileName));
+    const buffer = await fs.readFile(filePath);
+    const ext = path.extname(filePath).toLowerCase();
+    return { buffer, mimeType: MIME_BY_EXT[ext] || 'audio/mpeg' };
+  }
+
+  throw new Error('Track audio file is unavailable for AI transcription.');
+}
+
+function buildAiLyricsPrompt(track, existingLyrics = '') {
+  const durationLabel =
+    track.duration > 0
+      ? `${Math.floor(track.duration / 60)}:${String(Math.round(track.duration % 60)).padStart(2, '0')}`
+      : 'unknown';
+
+  const baseInstructions = [
+    'You are an expert music lyrics transcriber specializing in Cambodian (Khmer) and international songs.',
+    'Listen carefully to the attached audio track and transcribe ALL sung or rapped lyrics with accurate line-by-line LRC timestamps.',
+    '',
+    `Song Title: ${track.title || 'Unknown'}`,
+    `Artist: ${track.artist || 'Unknown'}`,
+    `Track Duration: ${durationLabel}`,
+    '',
+    'Strict formatting rules:',
+    '1. Output ONLY synced LRC lines in the exact format: [MM:SS.xx] lyric line',
+    '2. Keep the original sung language: use accurate Khmer Unicode script (ភាសាខ្មែរ) for Khmer vocals and English for English vocals/rap.',
+    '3. Align every [MM:SS.xx] timestamp closely to the exact moment the singer starts singing that line in the audio.',
+    '4. Break long phrases into natural sing-along lines (about 5-14 words per line).',
+    '5. Do NOT include explanations, markdown code fences (```), song titles, credits, or instrumental tags.',
+  ];
+
+  const ref = String(existingLyrics || '').trim();
+  if (ref && !/\[\d{1,2}:\d{2}/.test(ref)) {
+    baseInstructions.push(
+      '',
+      'Reference unsynced lyrics (use this to improve Khmer spelling accuracy, but verify against the actual audio and attach exact [MM:SS.xx] timestamps):',
+      ref.slice(0, 3500)
+    );
+  }
+
+  return baseInstructions.join('\n');
+}
+
+export async function generateLyricsWithAi(track, { existingLyrics = '' } = {}) {
+  const cfg = getGeminiConfig();
+  if (!cfg.configured) {
+    const err = new Error(
+      'AI Lyrics requires GEMINI_API_KEY in .env / Vercel Environment Variables (free at aistudio.google.com/apikey).'
+    );
+    err.status = 503;
+    err.code = 'AI_NOT_CONFIGURED';
+    throw err;
+  }
+
+  const { buffer, mimeType } = await loadTrackAudioForAi(track);
+  if (buffer.length > MAX_AI_AUDIO_BYTES) {
+    const err = new Error('Audio file is larger than 18 MB limit for direct AI transcription.');
+    err.status = 413;
+    throw err;
+  }
+
+  const prompt = buildAiLyricsPrompt(track, existingLyrics);
+  const modelsToTry = [cfg.model];
+  if (cfg.model !== 'gemini-2.0-flash') {
+    modelsToTry.push('gemini-2.0-flash');
+  }
+
+  let lastError = null;
+  for (const model of modelsToTry) {
+    const endpoint = `${cfg.apiBaseUrl}/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(cfg.apiKey)}`;
+    try {
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          contents: [
+            {
+              parts: [
+                {
+                  inline_data: {
+                    mime_type: mimeType,
+                    data: buffer.toString('base64'),
+                  },
+                },
+                { text: prompt },
+              ],
+            },
+          ],
+          generationConfig: {
+            temperature: 0.2,
+            maxOutputTokens: 4096,
+          },
+        }),
+        signal: AbortSignal.timeout(55000),
+      });
+
+      if (!res.ok) {
+        const errBody = await res.text().catch(() => '');
+        const msg = `Gemini API error (HTTP ${res.status}): ${errBody.slice(0, 220)}`;
+        lastError = new Error(msg);
+        if ([404, 429, 500, 503].includes(res.status)) {
+          continue;
+        }
+        throw lastError;
+      }
+
+      const payload = await res.json();
+      const rawText = (payload?.candidates?.[0]?.content?.parts || [])
+        .map((p) => p?.text || '')
+        .join('\n')
+        .trim();
+
+      const sanitized = sanitizeAiLrcOutput(rawText, track.duration || 0);
+      if (sanitized) {
+        return { lyrics: sanitized, source: 'gemini_ai', model };
+      }
+      lastError = new Error('AI could not detect clear vocal lyrics in this track.');
+    } catch (err) {
+      lastError = err;
+    }
+  }
+
+  throw lastError || new Error('AI lyrics generation failed.');
+}
+
+export async function findLyricsForTrack(track, { mode = 'auto' } = {}) {
+  if (mode === 'ai') {
+    return generateLyricsWithAi(track, { existingLyrics: track.lyrics || '' });
+  }
+
   const fromLrclib = await searchLrclib(track);
-  if (fromLrclib) {
+  if (fromLrclib && /\[\d{1,2}:\d{2}/.test(fromLrclib)) {
+    return { lyrics: fromLrclib, source: 'lrclib' };
+  }
+
+  if (isAiLyricsConfigured()) {
+    try {
+      return await generateLyricsWithAi(track, {
+        existingLyrics: fromLrclib || track.lyrics || '',
+      });
+    } catch {
+      if (fromLrclib) {
+        return { lyrics: fromLrclib, source: 'lrclib' };
+      }
+    }
+  } else if (fromLrclib) {
     return { lyrics: fromLrclib, source: 'lrclib' };
   }
 

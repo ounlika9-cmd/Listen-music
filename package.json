@@ -12,6 +12,7 @@
     "storage:test": "node scripts/test-object-storage.mjs",
     "migrate:storage": "node scripts/migrate-to-object-storage.mjs",
     "compress:library": "node scripts/compress-library-m4a.mjs",
+    "lyrics:ai": "node scripts/generate-ai-lyrics.mjs",
     "test": "node --test tests/*.test.js"
   },
   "dependencies": {
