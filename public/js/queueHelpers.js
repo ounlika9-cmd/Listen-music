@@ -106,3 +106,121 @@ export function parseLyrics(rawLyrics) {
 
   return { synced: false, lines: plainLines };
 }
+
+const LRC_PREFIX_RE = /^(\s*\[\d{1,3}:\d{1,2}(?:[.:]\d{1,3})?\]\s*)(.*)$/;
+
+function splitLyricLine(rawLine) {
+  const str = String(rawLine ?? '');
+  const match = str.match(LRC_PREFIX_RE);
+  if (match) {
+    return {
+      prefix: match[1],
+      timestampKey: match[1].trim(),
+      text: match[2],
+    };
+  }
+  return {
+    prefix: '',
+    timestampKey: '',
+    text: str,
+  };
+}
+
+function normalizeLyricLineKey(text) {
+  return String(text || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+}
+
+/**
+ * When a user edits a repeated lyric line once (e.g. fixing a typo in a chorus),
+ * automatically propagates the exact fix to all other untouched lines that had
+ * the exact same original text — preserving each line's own [mm:ss.xx] timestamp.
+ */
+export function propagateRepeatedLyricEdits(originalRaw, editedRaw) {
+  const origLines = String(originalRaw || '').split(/\r?\n/);
+  const editLines = String(editedRaw || '').split(/\r?\n/);
+
+  const origParsed = origLines.map(splitLyricLine);
+  const editParsed = editLines.map(splitLyricLine);
+
+  const origByTs = new Map();
+  for (const item of origParsed) {
+    if (item.timestampKey && !origByTs.has(item.timestampKey)) {
+      origByTs.set(item.timestampKey, item);
+    }
+  }
+
+  const sameLineCount = origParsed.length === editParsed.length;
+  const replacementByOldKey = new Map();
+  const manuallyEditedIndices = new Set();
+
+  for (let i = 0; i < editParsed.length; i += 1) {
+    const edited = editParsed[i];
+    let orig = null;
+    if (edited.timestampKey && origByTs.has(edited.timestampKey)) {
+      orig = origByTs.get(edited.timestampKey);
+    } else if (sameLineCount) {
+      orig = origParsed[i];
+    }
+    if (!orig) continue;
+
+    const oldKey = normalizeLyricLineKey(orig.text);
+    const newText = edited.text.trim();
+    const newKey = normalizeLyricLineKey(newText);
+
+    if (oldKey && newKey && oldKey !== newKey) {
+      manuallyEditedIndices.add(i);
+      replacementByOldKey.set(oldKey, newText);
+    }
+  }
+
+  if (replacementByOldKey.size === 0) {
+    return { lyrics: String(editedRaw || ''), autoFixedCount: 0 };
+  }
+
+  let autoFixedCount = 0;
+  const finalLines = editParsed.map((item, idx) => {
+    if (manuallyEditedIndices.has(idx)) {
+      return editLines[idx];
+    }
+    const key = normalizeLyricLineKey(item.text);
+    if (key && replacementByOldKey.has(key)) {
+      autoFixedCount += 1;
+      return `${item.prefix}${replacementByOldKey.get(key)}`;
+    }
+    return editLines[idx];
+  });
+
+  return {
+    lyrics: finalLines.join('\n'),
+    autoFixedCount,
+  };
+}
+
+/**
+ * Replaces every occurrence of `findText` inside lyric bodies (never altering LRC timestamps).
+ */
+export function replaceLyricPhrasePreserveTimestamps(rawLyrics, findText, replaceText) {
+  const needle = String(findText || '');
+  if (!needle) {
+    return { lyrics: String(rawLyrics || ''), replacedCount: 0 };
+  }
+  const replacement = String(replaceText ?? '');
+  const lines = String(rawLyrics || '').split(/\r?\n/);
+  let replacedCount = 0;
+
+  const updatedLines = lines.map((rawLine) => {
+    const { prefix, text } = splitLyricLine(rawLine);
+    if (!text.includes(needle)) return rawLine;
+    const parts = text.split(needle);
+    replacedCount += parts.length - 1;
+    return `${prefix}${parts.join(replacement)}`;
+  });
+
+  return {
+    lyrics: updatedLines.join('\n'),
+    replacedCount,
+  };
+}

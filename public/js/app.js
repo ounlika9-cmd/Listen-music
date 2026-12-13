@@ -9,7 +9,12 @@ import {
   saveTrackOffline,
 } from './offlineStore.js';
 import { BackgroundAudioEngine } from './player.js';
-import { interleaveByArtist, parseLyrics } from './queueHelpers.js';
+import {
+  interleaveByArtist,
+  parseLyrics,
+  propagateRepeatedLyricEdits,
+  replaceLyricPhrasePreserveTimestamps,
+} from './queueHelpers.js';
 
 const i18n = createI18n(localStorage.getItem('sorasound_lang') || 'km');
 const player = new BackgroundAudioEngine();
@@ -1595,16 +1600,66 @@ async function saveTrackLyrics(track, rawLyrics) {
 function openLyricsEditor() {
   const track = player.currentTrack;
   if (!track) return;
+  const originalLyrics = track.lyrics || '';
+
   const hint = el('p', {
     textContent: t('lyricsModalHint'),
-    style: 'margin:0 0 6px;color:#98a2b3;font-size:0.84rem;',
+    style: 'margin:0 0 4px;color:#98a2b3;font-size:0.84rem;',
+  });
+
+  const findInput = el('input', {
+    type: 'text',
+    className: 'lyrics-replace-input',
+    placeholder: t('lyricsFindPlaceholder'),
+  });
+  const replaceInput = el('input', {
+    type: 'text',
+    className: 'lyrics-replace-input',
+    placeholder: t('lyricsReplacePlaceholder'),
   });
   const textarea = el('textarea', {
     rows: '9',
     style:
       'width:100%;padding:10px 12px;border-radius:12px;border:1px solid rgba(255,255,255,0.18);background:rgba(9,11,16,0.72);color:#f3f5f9;font-family:inherit;font-size:0.9rem;line-height:1.65;resize:vertical;outline:none;',
   });
-  textarea.value = track.lyrics || '';
+  textarea.value = originalLyrics;
+
+  const replaceAllBtn = el('button', {
+    type: 'button',
+    className: 'chip small ai-chip',
+    textContent: t('lyricsReplaceAllBtn'),
+    onClick: () => {
+      const needle = findInput.value;
+      if (!needle) return;
+      const { lyrics, replacedCount } = replaceLyricPhrasePreserveTimestamps(
+        textarea.value,
+        needle,
+        replaceInput.value
+      );
+      if (replacedCount > 0) {
+        textarea.value = lyrics;
+        showToast(`${t('lyricsReplacedToast')} ${replacedCount} ${t('lyricsPlacesUnit')}!`);
+      } else {
+        showToast(t('lyricsReplaceNotFoundToast'));
+      }
+    },
+  });
+
+  const replaceBar = el('div', { className: 'lyrics-replace-bar' }, [
+    findInput,
+    replaceInput,
+    replaceAllBtn,
+  ]);
+
+  const autoSyncCheckbox = el('input', {
+    type: 'checkbox',
+    checked: 'checked',
+  });
+  autoSyncCheckbox.checked = true;
+  const autoSyncLabel = el('label', { className: 'lyrics-sync-checkbox' }, [
+    autoSyncCheckbox,
+    el('span', { textContent: t('lyricsAutoPropagateLabel') }),
+  ]);
 
   const tapSyncBtn = el('button', {
     type: 'button',
@@ -1628,7 +1683,7 @@ function openLyricsEditor() {
     style: 'flex:1;',
   });
 
-  const actionsRow = el('div', { style: 'display:flex;gap:8px;margin-top:6px;flex-wrap:wrap;' }, [
+  const actionsRow = el('div', { style: 'display:flex;gap:8px;margin-top:4px;flex-wrap:wrap;' }, [
     tapSyncBtn,
     saveBtn,
   ]);
@@ -1640,15 +1695,28 @@ function openLyricsEditor() {
       onSubmit: async (e) => {
         e.preventDefault();
         try {
-          await saveTrackLyrics(track, textarea.value);
+          let finalLyrics = textarea.value;
+          let autoFixedCount = 0;
+          if (autoSyncCheckbox.checked && originalLyrics.trim()) {
+            const propagated = propagateRepeatedLyricEdits(originalLyrics, finalLyrics);
+            finalLyrics = propagated.lyrics;
+            autoFixedCount = propagated.autoFixedCount;
+          }
+          await saveTrackLyrics(track, finalLyrics);
           closeModal();
-          showToast(t('lyricsSaved'));
+          if (autoFixedCount > 0) {
+            showToast(
+              `${t('lyricsSavedAutoFixed')} +${autoFixedCount} ${t('lyricsPlacesUnit')}!`
+            );
+          } else {
+            showToast(t('lyricsSaved'));
+          }
         } catch (err) {
           showToast(err.message);
         }
       },
     },
-    [hint, textarea, actionsRow]
+    [hint, replaceBar, textarea, autoSyncLabel, actionsRow]
   );
 
   openModal(t('lyricsModalTitle'), [form]);

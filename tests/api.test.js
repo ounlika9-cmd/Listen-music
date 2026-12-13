@@ -49,7 +49,13 @@ const { extractYouTubeVideoId, normalizeYouTubeUrl } = await import('../server/y
 const { cleanTrackTitleForSearch, extractLyricsFromDescription, sanitizeAiLrcOutput } = await import(
   '../server/lyricsService.js'
 );
-const { interleaveByArtist, normalizeArtistKey, parseLyrics } = await import('../public/js/queueHelpers.js');
+const {
+  interleaveByArtist,
+  normalizeArtistKey,
+  parseLyrics,
+  propagateRepeatedLyricEdits,
+  replaceLyricPhrasePreserveTimestamps,
+} = await import('../public/js/queueHelpers.js');
 
 const execFileAsync = promisify(execFile);
 
@@ -117,6 +123,36 @@ test('Lyrics parsing and title cleaning', () => {
   assert.ok(extracted);
   assert.equal(extracted.includes('https://'), false);
   assert.equal(extracted.split('\n').length, 14);
+
+  // Edit-once auto-propagation across repeated chorus lines (preserving each timestamp)
+  const originalLrc = [
+    '[01:23.51] សង្សារសុំបែកច្រំបោកក្បាលនឹងគ្រែ',
+    '[01:26.54] មានអារម្មណ៍ថាស្វាងដូចជាផឹកកាហ្វេ',
+    '[01:34.19] សង្សារសុំបែកច្រំបោកក្បាលនឹងគ្រែ',
+    '[02:45.00] សង្សារសុំបែកច្រំបោកក្បាលនឹងគ្រែ',
+  ].join('\n');
+  const editedOnce = [
+    '[01:23.51] សង្សារសុំបែកចង់បោកក្បាលនឹងគ្រែ',
+    '[01:26.54] មានអារម្មណ៍ថាស្វាងដូចជាផឹកកាហ្វេ',
+    '[01:34.19] សង្សារសុំបែកច្រំបោកក្បាលនឹងគ្រែ',
+    '[02:45.00] សង្សារសុំបែកច្រំបោកក្បាលនឹងគ្រែ',
+  ].join('\n');
+  const propagated = propagateRepeatedLyricEdits(originalLrc, editedOnce);
+  assert.equal(propagated.autoFixedCount, 2);
+  assert.equal(
+    propagated.lyrics,
+    [
+      '[01:23.51] សង្សារសុំបែកចង់បោកក្បាលនឹងគ្រែ',
+      '[01:26.54] មានអារម្មណ៍ថាស្វាងដូចជាផឹកកាហ្វេ',
+      '[01:34.19] សង្សារសុំបែកចង់បោកក្បាលនឹងគ្រែ',
+      '[02:45.00] សង្សារសុំបែកចង់បោកក្បាលនឹងគ្រែ',
+    ].join('\n')
+  );
+
+  // Replace-all phrase never alters LRC timestamps
+  const replaced = replaceLyricPhrasePreserveTimestamps(originalLrc, 'ច្រំបោក', 'ចង់បោក');
+  assert.equal(replaced.replacedCount, 3);
+  assert.equal(replaced.lyrics.includes('[01:34.19] សង្សារសុំបែកចង់បោកក្បាលនឹងគ្រែ'), true);
 });
 
 test('HTTP API health, upload, range streaming, playlists, and passcode protection', async (t) => {
