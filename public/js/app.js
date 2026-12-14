@@ -710,6 +710,10 @@ const ARTIST_PORTRAITS = [
   { match: ['ស៊ីន ស៊ីសាមុត', 'ស៊ិន ស៊ីសាមុត', 'ស៊ីនស៊ីសាមុត', 'sinn sisamouth', 'sin sisamouth'], src: '/images/artists/sinn-sisamouth.jpg' },
   { match: ['ប៉ែន រ៉ន', 'ប៉ែនរ៉ន', 'pen ran', 'pan ron', 'pen ron'], src: '/images/artists/pen-ran.jpg' },
   { match: ['រស់ សេរីសុទ្ធា', 'រស់ សិរីសុទ្ធា', 'រស់សេរីសុទ្ធា', 'ros sereysothea', 'ros serey sothea'], src: '/images/artists/ros-sereysothea.jpg' },
+  { match: ['ហួយ មាស', 'ហួយមាស', 'ហ៊ួយ មាស', 'houy meas', 'huoy meas', 'huy meas'], src: '/images/artists/houy-meas.jpg' },
+  { match: ['កែវ សារ៉ាត់', 'កែវសារ៉ាត់', 'កែវ សារាត់', 'keo sarath'], src: '/images/artists/keo-sarath.jpg' },
+  { match: ['សូ សាវឿន', 'សូសាវឿន', 'សូរ សាវឿន', 'so savoeun', 'so savoeurn'], src: '/images/artists/so-savoeun.jpg' },
+  { match: ['សុង សេងហន', 'សុង សេងហ៊ន', 'សុងសេងហន', 'សុងសេងហ៊ន', 'song senghorn', 'song seng horn', 'song senghon'], src: '/images/artists/song-senghorn.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
 
@@ -741,6 +745,12 @@ const CLASSIC_ARTIST_PATTERNS = [
   'កែវ សារ៉ាត់',
   'កែវសារ៉ាត់',
   'keo sarath',
+  'សុង សេងហន',
+  'សុង សេងហ៊ន',
+  'សុងសេងហន',
+  'សុងសេងហ៊ន',
+  'song senghorn',
+  'song seng horn',
   'ពៅ វណ្ណារី',
   'pov vannary',
   'ម៉ៅ សារ៉េត',
