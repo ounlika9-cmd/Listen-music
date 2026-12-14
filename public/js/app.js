@@ -622,6 +622,7 @@ const ARTIST_PORTRAITS = [
   { match: ['សុខ ពិសី', 'សុខពិសី', 'sok pisey'], src: '/images/artists/sok-pisey.jpg' },
   { match: ['ខេមរៈ សិរីមន្ត', 'ខេមរះ', 'khemarak sereymun'], src: '/images/artists/khemarak-sereymun.jpg' },
   { match: ['ឆាយ វីរៈយុទ្ធ', 'ឆាយ វិរៈយុទ្ធ', 'chhay virakyuth'], src: '/images/artists/chhay-virakyuth.jpg' },
+  { match: ['វី ឌីណែត', 'វីឌីណែត', 'vy dyneth'], src: '/images/artists/vy-dyneth.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
 
