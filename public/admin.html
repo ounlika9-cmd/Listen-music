@@ -1,0 +1,381 @@
+<!DOCTYPE html>
+<html lang="km">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
+    />
+    <meta name="theme-color" content="#090B10" />
+    <meta name="robots" content="noindex, nofollow" />
+    <title>ស្តាប់តន្ត្រី · ផ្ទាំងអ្នកគ្រប់គ្រង (Admin)</title>
+
+    <link rel="icon" type="image/png" href="/icons/icon-192.png" />
+    <link rel="icon" type="image/svg+xml" href="/icons/icon.svg" />
+    <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;600&family=Kantumruy+Pro:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/css/styles.css" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('sorasound_theme') || 'amber';
+          var map = {
+            amber: '#090B10',
+            ocean: '#060D18',
+            rose: '#120812',
+            emerald: '#06110D',
+            daylight: '#F4F6FB',
+          };
+          var id = map[saved] ? saved : 'amber';
+          document.documentElement.dataset.theme = id;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', map[id]);
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div class="ambient-bg" aria-hidden="true">
+      <div class="orb orb-1"></div>
+      <div class="orb orb-2"></div>
+    </div>
+
+    <div class="app-shell admin-shell" id="admin-app">
+      <header class="top-header">
+        <div class="brand">
+          <img src="/icons/icon-192.png" alt="ស្តាប់តន្ត្រី" class="brand-logo" />
+          <div class="brand-text">
+            <div class="admin-title-row">
+              <h1 id="admin-title">ស្តាប់តន្ត្រី</h1>
+              <span class="admin-badge">ADMIN</span>
+            </div>
+            <p id="admin-subtitle">ផ្ទាំងគ្រប់គ្រងបទចម្រៀង &amp; បំប្លែង YouTube</p>
+          </div>
+        </div>
+        <div class="header-actions">
+          <a href="/" class="lang-toggle admin-user-link" id="open-user-link">
+            🎧 <span id="open-user-text">ផ្ទាំងអ្នកប្រើ</span>
+          </a>
+          <button type="button" class="lang-toggle hidden" id="admin-auth-btn">
+            🔒 <span id="admin-auth-text">ដោះសោ PIN</span>
+          </button>
+          <button
+            type="button"
+            class="theme-toggle"
+            id="theme-toggle"
+            aria-label="Choose App Theme"
+            title="ជ្រើសរើសពណ៌កម្មវិធី"
+          >
+            <span class="theme-dot-swatch" aria-hidden="true"></span>
+            <span class="theme-btn-text" id="theme-btn-text">ពណ៌</span>
+          </button>
+          <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch Language">
+            KM / EN
+          </button>
+        </div>
+      </header>
+
+      <main class="main-content admin-main">
+        <!-- ADMIN TAB STRIP -->
+        <nav class="filter-strip admin-tabs" aria-label="Admin Sections">
+          <button type="button" class="chip active" data-admin-tab="convert" id="tab-convert-btn">
+            🎬 YouTube → MP3
+          </button>
+          <button type="button" class="chip" data-admin-tab="upload" id="tab-upload-btn">
+            ⬆️ បន្ថែម MP3
+          </button>
+          <button type="button" class="chip" data-admin-tab="tracks" id="tab-tracks-btn">
+            🎵 គ្រប់គ្រងបទ
+          </button>
+          <button type="button" class="chip" data-admin-tab="playlists" id="tab-playlists-btn">
+            📂 Playlist
+          </button>
+          <button type="button" class="chip" data-admin-tab="status" id="tab-status-btn">
+            📊 ស្ថានភាព &amp; Cloud
+          </button>
+        </nav>
+
+        <!-- TAB 1: YOUTUBE TO MP3 CONVERTER -->
+        <section class="view active" id="admin-view-convert" aria-label="YouTube Converter">
+          <div id="converter-status-banner-slot"></div>
+
+          <div class="card hero-converter">
+            <div class="hero-copy">
+              <h2 id="converter-hero-title">បំប្លែងវីដេអូ YouTube ទៅជា MP3 / M4A</h2>
+              <p id="converter-hero-desc">
+                បិទភ្ជាប់ Link YouTube ឬស្វែងរកឈ្មោះបទចម្រៀង ដើម្បីទាញយក និងបង្ហោះចូលបណ្ណាល័យ Cloud។
+              </p>
+            </div>
+
+            <form id="yt-convert-form" class="converter-form">
+              <label for="yt-url-input" class="field-label" id="yt-url-label">តំណរភ្ជាប់ YouTube (URL)</label>
+              <div class="url-row">
+                <input
+                  type="url"
+                  id="yt-url-input"
+                  placeholder="https://www.youtube.com/watch?v=... ឬ youtu.be/..."
+                  required
+                />
+                <button type="button" class="btn btn-ghost" id="yt-paste-btn">បិទភ្ជាប់</button>
+                <button type="button" class="btn btn-secondary" id="yt-preview-btn">មើលព័ត៌មាន</button>
+              </div>
+
+              <div class="quality-row">
+                <span class="field-label" id="quality-label">គុណភាពសំឡេង</span>
+                <div class="quality-pills" role="radiogroup" aria-label="Audio Bitrate">
+                  <button type="button" class="chip" data-bitrate="48">48k M4A</button>
+                  <button type="button" class="chip active" data-bitrate="64">64k M4A ★</button>
+                  <button type="button" class="chip" data-bitrate="96">96k MP3</button>
+                  <button type="button" class="chip" data-bitrate="128">128k MP3</button>
+                  <button type="button" class="chip" data-bitrate="192">192k MP3</button>
+                  <button type="button" class="chip" data-bitrate="320">320k MP3</button>
+                </div>
+              </div>
+
+              <div class="admin-inline-field">
+                <label for="convert-playlist-select" class="field-label" id="convert-pl-label">
+                  បញ្ចូលស្វ័យប្រវត្តិទៅ Playlist (ស្រេចចិត្ត)
+                </label>
+                <select id="convert-playlist-select" class="admin-select"></select>
+              </div>
+
+              <!-- Preview Metadata Box -->
+              <div class="yt-preview-card hidden" id="yt-preview-card">
+                <img id="yt-preview-thumb" src="" alt="" />
+                <div class="yt-preview-fields">
+                  <div class="input-group">
+                    <label for="yt-custom-title" id="title-input-label">ចំណងជើងបទ</label>
+                    <input type="text" id="yt-custom-title" />
+                  </div>
+                  <div class="input-group">
+                    <label for="yt-custom-artist" id="artist-input-label">ឈ្មោះអ្នកច្រៀង / Channel</label>
+                    <input type="text" id="yt-custom-artist" />
+                  </div>
+                  <span class="duration-badge" id="yt-preview-duration">0:00</span>
+                </div>
+              </div>
+
+              <div class="convert-actions">
+                <button type="submit" class="btn btn-primary btn-lg" id="yt-submit-btn">
+                  <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="7 10 12 15 17 10" />
+                    <line x1="12" y1="15" x2="12" y2="3" />
+                  </svg>
+                  <span id="convert-btn-text">បំប្លែងទៅជា MP3</span>
+                </button>
+              </div>
+            </form>
+
+            <!-- Active Conversion Jobs -->
+            <div class="jobs-container" id="jobs-container"></div>
+          </div>
+
+          <!-- Direct YouTube Search -->
+          <div class="card yt-search-card">
+            <label for="yt-search-input" class="field-label" id="yt-search-label">
+              ស្វែងរកបទចម្រៀងលើ YouTube ដោយផ្ទាល់
+            </label>
+            <form id="yt-search-form" class="url-row">
+              <input
+                type="search"
+                id="yt-search-input"
+                placeholder="វាយឈ្មោះបទចម្រៀង (ឧ. វណ្ណដា, ស៊ីន ស៊ីសាមុត, រ៉ាប៊ី)..."
+              />
+              <button type="submit" class="btn btn-secondary" id="yt-search-btn">ស្វែងរក</button>
+            </form>
+            <div class="yt-search-results" id="yt-search-results"></div>
+          </div>
+        </section>
+
+        <!-- TAB 2: UPLOAD LOCAL MP3 -->
+        <section class="view" id="admin-view-upload" aria-label="Upload Audio Files">
+          <div class="card">
+            <div class="hero-copy">
+              <h2 id="upload-hero-title">⬆️ បង្ហោះឯកសារចម្រៀង (MP3 / M4A / WAV)</h2>
+              <p id="upload-hero-desc">
+                ជ្រើសរើសឯកសារចម្រៀងពីកុំព្យូទ័រ ឬទូរស័ព្ទ (ម្ដងបានដល់ ១៥ ឯកសារ) ដើម្បីបង្ហោះឡើង Cloud ផ្ទាល់។
+              </p>
+            </div>
+            <form id="admin-upload-form" class="converter-form">
+              <label class="admin-dropzone" for="admin-upload-input">
+                <input
+                  type="file"
+                  id="admin-upload-input"
+                  accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.aac"
+                  multiple
+                  hidden
+                />
+                <span class="admin-dropzone-icon">🎵</span>
+                <strong id="upload-pick-title">ចុចជ្រើសរើសឯកសារចម្រៀង</strong>
+                <span class="admin-dropzone-hint" id="upload-pick-hint">
+                  MP3, M4A, WAV, OGG, FLAC, AAC (អតិបរមា 150 MB / ឯកសារ)
+                </span>
+                <span class="admin-file-summary hidden" id="upload-file-summary"></span>
+              </label>
+
+              <div class="admin-form-grid">
+                <div>
+                  <label for="upload-artist-input" class="field-label" id="upload-artist-label">
+                    ឈ្មោះសិល្បករ (ស្រេចចិត្ត)
+                  </label>
+                  <input
+                    type="text"
+                    id="upload-artist-input"
+                    class="admin-text-input"
+                    placeholder="ឧ. ព្រាប សុវត្ថិ, រ៉ាប៊ី, យូរី..."
+                  />
+                </div>
+                <div>
+                  <label for="upload-playlist-select" class="field-label" id="upload-pl-label">
+                    បញ្ចូលទៅ Playlist (ស្រេចចិត្ត)
+                  </label>
+                  <select id="upload-playlist-select" class="admin-select"></select>
+                </div>
+              </div>
+
+              <div class="convert-actions">
+                <button type="submit" class="btn btn-primary btn-lg" id="admin-upload-submit">
+                  <span id="upload-submit-text">បង្ហោះបទចម្រៀងឡើង Cloud</span>
+                </button>
+              </div>
+              <div id="admin-upload-status" class="admin-status-note"></div>
+            </form>
+          </div>
+        </section>
+
+        <!-- TAB 3: MANAGE TRACKS -->
+        <section class="view" id="admin-view-tracks" aria-label="Manage Tracks">
+          <div class="card">
+            <div class="admin-toolbar">
+              <div class="search-box">
+                <svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                  <circle cx="11" cy="11" r="8" />
+                  <path d="m21 21-4.3-4.3" />
+                </svg>
+                <input
+                  type="search"
+                  id="admin-track-search"
+                  placeholder="ស្វែងរកឈ្មោះបទ ឬសិល្បករ..."
+                  autocomplete="off"
+                />
+              </div>
+              <select id="admin-track-playlist-filter" class="admin-select admin-select-compact"></select>
+              <button type="button" class="btn btn-secondary" id="admin-refresh-btn">↻</button>
+            </div>
+
+            <div class="admin-count-row">
+              <span id="admin-tracks-count" class="admin-count-pill">0 បទ</span>
+              <audio id="admin-preview-audio" controls class="admin-audio-preview hidden"></audio>
+            </div>
+
+            <div id="admin-track-list" class="admin-track-list"></div>
+
+            <div class="admin-load-more-wrap">
+              <button type="button" class="btn btn-secondary hidden" id="admin-load-more-btn">
+                បង្ហាញបន្ថែម
+              </button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 4: MANAGE PLAYLISTS -->
+        <section class="view" id="admin-view-playlists" aria-label="Manage Playlists">
+          <div class="card" style="margin-bottom: 16px;">
+            <label for="admin-new-playlist-name" class="field-label" id="new-pl-label">
+              បង្កើត Playlist / សិល្បករថ្មី
+            </label>
+            <form id="admin-create-playlist-form" class="url-row">
+              <input
+                type="text"
+                id="admin-new-playlist-name"
+                placeholder="បញ្ចូលឈ្មោះ Playlist ឬតារាចម្រៀង..."
+                required
+              />
+              <button type="submit" class="btn btn-primary" id="admin-create-playlist-btn">
+                + បង្កើត Playlist
+              </button>
+            </form>
+          </div>
+
+          <div class="card">
+            <div class="admin-count-row" style="margin-bottom: 12px;">
+              <strong id="playlists-list-title">បញ្ជី Playlist ទាំងអស់</strong>
+              <span id="admin-playlists-count" class="admin-count-pill">0</span>
+            </div>
+            <div id="admin-playlist-list" class="admin-playlist-list"></div>
+          </div>
+        </section>
+
+        <!-- TAB 5: SYSTEM STATUS, CLOUD STORAGE & LINKS -->
+        <section class="view" id="admin-view-status" aria-label="System Status and Links">
+          <div class="card" style="margin-bottom: 16px;">
+            <h2 class="admin-section-title" id="links-section-title">🔗 លីងអ្នកប្រើប្រាស់ និង អ្នកគ្រប់គ្រង</h2>
+            <div class="admin-links-grid">
+              <div class="admin-link-box">
+                <span class="admin-link-label" id="user-link-label">🎧 លីងសម្រាប់អ្នកប្រើប្រាស់ធម្មតា (ទូរស័ព្ទ)</span>
+                <div class="admin-link-row">
+                  <code id="user-url-display"></code>
+                  <button type="button" class="btn btn-secondary" id="copy-user-url-btn">ចម្លង</button>
+                  <a href="/" target="_blank" rel="noopener" class="btn btn-primary" id="visit-user-url-btn">បើក</a>
+                </div>
+              </div>
+              <div class="admin-link-box">
+                <span class="admin-link-label" id="admin-link-label">🛠️ លីងសម្រាប់អ្នកគ្រប់គ្រង (Admin)</span>
+                <div class="admin-link-row">
+                  <code id="admin-url-display"></code>
+                  <button type="button" class="btn btn-secondary" id="copy-admin-url-btn">ចម្លង</button>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="card" style="margin-bottom: 16px;">
+            <h2 class="admin-section-title" id="health-section-title">📊 ស្ថានភាពប្រព័ន្ធ &amp; បណ្ណាល័យ</h2>
+            <div class="health-grid" id="admin-health-grid"></div>
+          </div>
+
+          <div class="card" style="margin-bottom: 16px;">
+            <h2 class="admin-section-title" id="pools-section-title">☁️ ទំហំផ្ទុក Cloud Storage Pools</h2>
+            <div id="admin-pools-list" class="admin-pools-list"></div>
+          </div>
+
+          <div class="card hidden" id="admin-qr-card">
+            <h2 class="admin-section-title" id="qr-section-title">📱 ភ្ជាប់ទូរស័ព្ទតាម Wi-Fi (Local PC)</h2>
+            <div class="admin-qr-wrap">
+              <img id="admin-qr-img" src="" alt="QR Code" />
+              <div id="admin-lan-urls" class="admin-lan-urls"></div>
+            </div>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <!-- MODAL SHEET -->
+    <div class="modal-backdrop hidden" id="modal-backdrop">
+      <div class="modal-sheet" id="modal-sheet" role="dialog" aria-modal="true">
+        <div class="modal-header">
+          <h3 id="modal-title">Options</h3>
+          <button type="button" class="icon-btn" id="modal-close-btn" aria-label="Close">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <line x1="18" y1="6" x2="6" y2="18" />
+              <line x1="6" y1="6" x2="18" y2="18" />
+            </svg>
+          </button>
+        </div>
+        <div class="modal-body" id="modal-body"></div>
+      </div>
+    </div>
+
+    <!-- TOASTS -->
+    <div class="toast-container" id="toast-container" aria-live="polite"></div>
+
+    <script type="module" src="/js/admin.js"></script>
+  </body>
+</html>

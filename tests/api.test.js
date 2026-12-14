@@ -820,3 +820,26 @@ test('App color themes provide 5 validated palettes with bilingual labels', asyn
     assert.ok(TRANSLATIONS.en[theme.descKey], `Missing English desc for ${theme.id}`);
   }
 });
+
+test('Listener root (/) hides converter UI while /admin serves full Admin Dashboard', async (t) => {
+  const { createApp } = await import('../server/index.js');
+  const app = await createApp();
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => server.close());
+
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const userRes = await fetch(`${base}/`);
+  assert.equal(userRes.status, 200);
+  const userHtml = await userRes.text();
+  assert.ok(!userHtml.includes('id="view-convert"'), 'User view must not render converter section');
+  assert.ok(!userHtml.includes('class="bottom-nav"'), 'User view must not render converter bottom nav');
+
+  const adminRes = await fetch(`${base}/admin`);
+  assert.equal(adminRes.status, 200);
+  const adminHtml = await adminRes.text();
+  assert.ok(adminHtml.includes('id="admin-app"'), 'Admin view must render admin shell');
+  assert.ok(adminHtml.includes('id="yt-convert-form"'), 'Admin view must include YouTube converter');
+  assert.ok(adminHtml.includes('id="admin-upload-form"'), 'Admin view must include MP3 upload');
+});

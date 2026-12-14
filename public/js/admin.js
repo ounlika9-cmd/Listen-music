@@ -1,0 +1,1087 @@
+import { createI18n } from './i18n.js';
+import {
+  APP_THEMES,
+  THEME_STORAGE_KEY,
+  getThemeById,
+  normalizeThemeId,
+} from './themes.js';
+
+const i18n = createI18n(localStorage.getItem('sorasound_lang') || 'km');
+const t = (key) => i18n.t(key);
+const PASSCODE_KEY = 'sorasound_passcode';
+const PAGE_SIZE = 50;
+
+const state = {
+  tracks: [],
+  playlists: [],
+  health: null,
+  auth: { passcodeRequired: false, unlocked: true },
+  theme: normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY)),
+  activeTab: 'convert',
+  selectedBitrate: 64,
+  previewedUrl: null,
+  previewedMeta: null,
+  jobs: new Map(),
+  trackSearch: '',
+  trackPlaylistFilter: 'all',
+  trackVisibleLimit: PAGE_SIZE,
+};
+
+const els = {
+  themeToggle: document.getElementById('theme-toggle'),
+  themeBtnText: document.getElementById('theme-btn-text'),
+  langToggle: document.getElementById('lang-toggle'),
+  adminSubtitle: document.getElementById('admin-subtitle'),
+  openUserText: document.getElementById('open-user-text'),
+  adminAuthBtn: document.getElementById('admin-auth-btn'),
+  adminAuthText: document.getElementById('admin-auth-text'),
+
+  tabBtns: document.querySelectorAll('[data-admin-tab]'),
+  views: {
+    convert: document.getElementById('admin-view-convert'),
+    upload: document.getElementById('admin-view-upload'),
+    tracks: document.getElementById('admin-view-tracks'),
+    playlists: document.getElementById('admin-view-playlists'),
+    status: document.getElementById('admin-view-status'),
+  },
+
+  converterBannerSlot: document.getElementById('converter-status-banner-slot'),
+  ytConvertForm: document.getElementById('yt-convert-form'),
+  ytUrlInput: document.getElementById('yt-url-input'),
+  ytPasteBtn: document.getElementById('yt-paste-btn'),
+  ytPreviewBtn: document.getElementById('yt-preview-btn'),
+  qualityChips: document.querySelectorAll('.quality-pills .chip'),
+  convertPlaylistSelect: document.getElementById('convert-playlist-select'),
+  ytPreviewCard: document.getElementById('yt-preview-card'),
+  ytPreviewThumb: document.getElementById('yt-preview-thumb'),
+  ytCustomTitle: document.getElementById('yt-custom-title'),
+  ytCustomArtist: document.getElementById('yt-custom-artist'),
+  ytPreviewDuration: document.getElementById('yt-preview-duration'),
+  jobsContainer: document.getElementById('jobs-container'),
+  ytSearchForm: document.getElementById('yt-search-form'),
+  ytSearchInput: document.getElementById('yt-search-input'),
+  ytSearchBtn: document.getElementById('yt-search-btn'),
+  ytSearchResults: document.getElementById('yt-search-results'),
+
+  uploadForm: document.getElementById('admin-upload-form'),
+  uploadInput: document.getElementById('admin-upload-input'),
+  uploadFileSummary: document.getElementById('upload-file-summary'),
+  uploadArtistInput: document.getElementById('upload-artist-input'),
+  uploadPlaylistSelect: document.getElementById('upload-playlist-select'),
+  uploadSubmitBtn: document.getElementById('admin-upload-submit'),
+  uploadStatus: document.getElementById('admin-upload-status'),
+
+  trackSearch: document.getElementById('admin-track-search'),
+  trackPlaylistFilter: document.getElementById('admin-track-playlist-filter'),
+  refreshBtn: document.getElementById('admin-refresh-btn'),
+  tracksCount: document.getElementById('admin-tracks-count'),
+  previewAudio: document.getElementById('admin-preview-audio'),
+  trackList: document.getElementById('admin-track-list'),
+  loadMoreBtn: document.getElementById('admin-load-more-btn'),
+
+  createPlaylistForm: document.getElementById('admin-create-playlist-form'),
+  newPlaylistName: document.getElementById('admin-new-playlist-name'),
+  playlistsCount: document.getElementById('admin-playlists-count'),
+  playlistList: document.getElementById('admin-playlist-list'),
+
+  userUrlDisplay: document.getElementById('user-url-display'),
+  adminUrlDisplay: document.getElementById('admin-url-display'),
+  copyUserUrlBtn: document.getElementById('copy-user-url-btn'),
+  copyAdminUrlBtn: document.getElementById('copy-admin-url-btn'),
+  healthGrid: document.getElementById('admin-health-grid'),
+  poolsList: document.getElementById('admin-pools-list'),
+  qrCard: document.getElementById('admin-qr-card'),
+  qrImg: document.getElementById('admin-qr-img'),
+  lanUrls: document.getElementById('admin-lan-urls'),
+
+  modalBackdrop: document.getElementById('modal-backdrop'),
+  modalTitle: document.getElementById('modal-title'),
+  modalBody: document.getElementById('modal-body'),
+  modalCloseBtn: document.getElementById('modal-close-btn'),
+  toastContainer: document.getElementById('toast-container'),
+};
+
+function el(tag, props = {}, children = []) {
+  const node = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k === 'className') node.className = v;
+    else if (k === 'textContent') node.textContent = v;
+    else if (k.startsWith('on') && typeof v === 'function') {
+      node.addEventListener(k.slice(2).toLowerCase(), v);
+    } else if (v !== undefined && v !== null) {
+      node.setAttribute(k, String(v));
+    }
+  }
+  for (const child of children) {
+    if (typeof child === 'string') node.appendChild(document.createTextNode(child));
+    else if (child) node.appendChild(child);
+  }
+  return node;
+}
+
+function showToast(message) {
+  const item = el('div', { className: 'toast', textContent: message });
+  els.toastContainer.appendChild(item);
+  setTimeout(() => item.remove(), 3200);
+}
+
+function formatDuration(sec) {
+  const s = Math.max(0, Math.round(Number(sec) || 0));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${String(r).padStart(2, '0')}`;
+}
+
+function formatMb(bytes) {
+  return `${((Number(bytes) || 0) / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+function openModal(title, nodes) {
+  els.modalTitle.textContent = title;
+  els.modalBody.innerHTML = '';
+  for (const n of nodes) els.modalBody.appendChild(n);
+  els.modalBackdrop.classList.remove('hidden');
+}
+
+function closeModal() {
+  els.modalBackdrop.classList.add('hidden');
+}
+
+function getStoredPasscode() {
+  return localStorage.getItem(PASSCODE_KEY) || '';
+}
+
+function promptPasscodeModal() {
+  return new Promise((resolve) => {
+    const desc = el('p', {
+      style: 'margin:0 0 10px;font-size:0.86rem;color:var(--text-muted);',
+      textContent: t('passcodeDesc'),
+    });
+    const input = el('input', {
+      type: 'password',
+      placeholder: t('passcodePlaceholder'),
+      className: 'admin-text-input',
+      style: 'margin-bottom:10px;',
+    });
+    const submitBtn = el('button', {
+      type: 'submit',
+      className: 'btn btn-primary',
+      style: 'width:100%;',
+      textContent: t('passcodeBtn'),
+    });
+
+    const form = el(
+      'form',
+      {
+        onSubmit: async (e) => {
+          e.preventDefault();
+          const code = input.value.trim();
+          if (!code) return;
+          submitBtn.disabled = true;
+          try {
+            const res = await fetch('/api/auth/verify', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ passcode: code }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok || !data.ok) {
+              showToast(t('passcodeInvalid'));
+              submitBtn.disabled = false;
+              return;
+            }
+            localStorage.setItem(PASSCODE_KEY, code);
+            state.auth.unlocked = true;
+            updateAuthBadge();
+            closeModal();
+            showToast(t('passcodeUnlocked'));
+            resolve(true);
+          } catch {
+            showToast(t('passcodeInvalid'));
+            submitBtn.disabled = false;
+          }
+        },
+      },
+      [desc, input, submitBtn]
+    );
+
+    openModal(t('passcodeTitle'), [form]);
+    setTimeout(() => input.focus(), 60);
+    els.modalCloseBtn.addEventListener('click', () => resolve(false), { once: true });
+  });
+}
+
+async function apiJson(url, options = {}, _retried = false) {
+  const passcode = getStoredPasscode();
+  const isFormData = options.body instanceof FormData;
+  const headers = {
+    ...(isFormData ? {} : { 'Content-Type': 'application/json' }),
+    ...(passcode ? { 'x-app-passcode': passcode } : {}),
+    ...(options.headers || {}),
+  };
+  const res = await fetch(url, { ...options, headers });
+  const data = await res.json().catch(() => ({}));
+  if (res.status === 401 && data?.code === 'PASSCODE_REQUIRED' && !_retried) {
+    const unlocked = await promptPasscodeModal();
+    if (unlocked) return apiJson(url, options, true);
+  }
+  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  return data;
+}
+
+function applyTheme(themeId, { persist = true, notify = false } = {}) {
+  const theme = getThemeById(themeId);
+  state.theme = theme.id;
+  document.documentElement.dataset.theme = theme.id;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) meta.setAttribute('content', theme.themeColor);
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme.id);
+    } catch {}
+  }
+  if (notify) showToast(`${t('themeChangedToast')} ${t(theme.nameKey)}`);
+}
+
+function openThemePickerModal() {
+  const hint = el('p', { className: 'theme-picker-hint', textContent: t('themeModalHint') });
+  const grid = el('div', { className: 'theme-picker-grid' });
+
+  const renderOptions = () => {
+    grid.innerHTML = '';
+    for (const theme of APP_THEMES) {
+      const isActive = state.theme === theme.id;
+      const preview = el(
+        'div',
+        { className: 'theme-preview-card', style: `background:${theme.bg};` },
+        [
+          el('span', {
+            className: 'theme-preview-bar',
+            style: `background:linear-gradient(90deg, ${theme.accent}, ${theme.accent2});`,
+          }),
+          el('div', { className: 'theme-preview-dots' }, [
+            el('span', { className: 'theme-preview-dot', style: `background:${theme.surface};` }),
+            el('span', { className: 'theme-preview-dot', style: `background:${theme.accent};` }),
+            el('span', { className: 'theme-preview-dot', style: `background:${theme.secondary};` }),
+          ]),
+        ]
+      );
+      grid.appendChild(
+        el(
+          'button',
+          {
+            type: 'button',
+            className: `theme-option ${isActive ? 'active' : ''}`.trim(),
+            onClick: () => {
+              applyTheme(theme.id, { persist: true, notify: true });
+              renderOptions();
+            },
+          },
+          [
+            preview,
+            el('div', { className: 'theme-option-meta' }, [
+              el('strong', { textContent: t(theme.nameKey) }),
+              el('span', { textContent: t(theme.descKey) }),
+            ]),
+            el('span', { className: 'theme-option-check', textContent: isActive ? '✓' : '' }),
+          ]
+        )
+      );
+    }
+  };
+  renderOptions();
+  openModal(t('themeModalTitle'), [hint, grid]);
+}
+
+function switchTab(tab) {
+  state.activeTab = tab;
+  for (const [name, view] of Object.entries(els.views)) {
+    view?.classList.toggle('active', name === tab);
+  }
+  for (const btn of els.tabBtns) {
+    btn.classList.toggle('active', btn.dataset.adminTab === tab);
+  }
+}
+
+function updateAuthBadge() {
+  if (!els.adminAuthBtn) return;
+  if (!state.auth.passcodeRequired) {
+    els.adminAuthBtn.classList.add('hidden');
+    return;
+  }
+  els.adminAuthBtn.classList.remove('hidden');
+  const km = i18n.lang === 'km';
+  els.adminAuthText.textContent = state.auth.unlocked
+    ? km
+      ? 'បានដោះសោ ✓'
+      : 'Unlocked ✓'
+    : km
+    ? 'ដោះសោ PIN'
+    : 'Unlock PIN';
+}
+
+function applyLanguage() {
+  const km = i18n.lang === 'km';
+  document.documentElement.lang = i18n.lang;
+  els.langToggle.textContent = km ? 'KM / EN' : 'EN / KM';
+  if (els.themeBtnText) els.themeBtnText.textContent = t('themeBtnLabel');
+  els.adminSubtitle.textContent = km
+    ? 'ផ្ទាំងគ្រប់គ្រងបទចម្រៀង & បំប្លែង YouTube'
+    : 'Music Library Admin & YouTube Converter';
+  els.openUserText.textContent = km ? 'ផ្ទាំងអ្នកប្រើ' : 'Listener View';
+  updateAuthBadge();
+  renderPlaylistSelectors();
+  renderTracks();
+  renderPlaylists();
+  renderStatus();
+  renderJobs();
+}
+
+async function refreshAuthStatus() {
+  try {
+    const passcode = getStoredPasscode();
+    const res = await fetch('/api/auth/status', {
+      headers: passcode ? { 'x-app-passcode': passcode } : {},
+    });
+    if (res.ok) {
+      state.auth = await res.json();
+      updateAuthBadge();
+    }
+  } catch {}
+}
+
+async function refreshLibrary() {
+  try {
+    const data = await apiJson('/api/tracks');
+    state.tracks = Array.isArray(data.tracks) ? data.tracks : [];
+    state.playlists = Array.isArray(data.playlists) ? data.playlists : [];
+    renderPlaylistSelectors();
+    renderTracks();
+    renderPlaylists();
+    renderStatus();
+  } catch (err) {
+    showToast(err.message);
+  }
+}
+
+async function refreshHealth() {
+  try {
+    state.health = await apiJson('/api/health');
+    renderConverterBanner();
+    renderStatus();
+  } catch {}
+}
+
+function renderConverterBanner() {
+  if (!els.converterBannerSlot) return;
+  els.converterBannerSlot.innerHTML = '';
+  const h = state.health;
+  if (h && !h.converterSupported) {
+    const noticeText = h.converterRemote ? t('remoteConverterWaking') : t('vercelConverterNotice');
+    els.converterBannerSlot.appendChild(
+      el('div', {
+        className: 'job-card',
+        style:
+          'margin-bottom:14px;border-color:rgba(245,158,11,0.45);color:var(--accent-soft);font-size:0.84rem;',
+        textContent: noticeText,
+      })
+    );
+  }
+}
+
+function renderPlaylistSelectors() {
+  const km = i18n.lang === 'km';
+  const sorted = [...state.playlists].sort((a, b) => (b.trackIds?.length || 0) - (a.trackIds?.length || 0));
+
+  const fillOptionalSelect = (selectEl) => {
+    if (!selectEl) return;
+    const prev = selectEl.value;
+    selectEl.innerHTML = '';
+    selectEl.appendChild(
+      el('option', {
+        value: '',
+        textContent: km ? '— មិនបញ្ចូលក្នុង Playlist ទេ —' : '— Do not add to playlist —',
+      })
+    );
+    for (const pl of sorted) {
+      selectEl.appendChild(
+        el('option', { value: pl.id, textContent: `${pl.name} (${pl.trackIds.length})` })
+      );
+    }
+    if ([...selectEl.options].some((o) => o.value === prev)) selectEl.value = prev;
+  };
+
+  fillOptionalSelect(els.convertPlaylistSelect);
+  fillOptionalSelect(els.uploadPlaylistSelect);
+
+  if (els.trackPlaylistFilter) {
+    const prev = state.trackPlaylistFilter;
+    els.trackPlaylistFilter.innerHTML = '';
+    els.trackPlaylistFilter.appendChild(
+      el('option', {
+        value: 'all',
+        textContent: km ? `បទទាំងអស់ (${state.tracks.length})` : `All Tracks (${state.tracks.length})`,
+      })
+    );
+    for (const pl of sorted) {
+      els.trackPlaylistFilter.appendChild(
+        el('option', { value: pl.id, textContent: `${pl.name} (${pl.trackIds.length})` })
+      );
+    }
+    els.trackPlaylistFilter.value = [...els.trackPlaylistFilter.options].some((o) => o.value === prev)
+      ? prev
+      : 'all';
+  }
+}
+
+/* YOUTUBE CONVERTER */
+async function handlePreviewUrl() {
+  const url = els.ytUrlInput.value.trim();
+  if (!url) return;
+  els.ytPreviewBtn.disabled = true;
+  try {
+    const { info } = await apiJson('/api/youtube/info', {
+      method: 'POST',
+      body: JSON.stringify({ url }),
+    });
+    state.previewedUrl = info.url;
+    state.previewedMeta = {
+      url: info.url,
+      duration: info.duration || 0,
+      thumbnail: info.thumbnail || '',
+    };
+    els.ytPreviewThumb.src = info.thumbnail;
+    els.ytCustomTitle.value = info.title;
+    els.ytCustomArtist.value = info.artist;
+    els.ytPreviewDuration.textContent = formatDuration(info.duration);
+    els.ytPreviewCard.classList.remove('hidden');
+  } catch (err) {
+    showToast(err.message || t('toastInvalidUrl'));
+  } finally {
+    els.ytPreviewBtn.disabled = false;
+  }
+}
+
+async function startConversion({ url, title, artist, duration, thumbnail }) {
+  try {
+    const targetPlaylistId = els.convertPlaylistSelect?.value || '';
+    const payload = {
+      url,
+      bitrate: state.selectedBitrate,
+      ...(title ? { title } : {}),
+      ...(artist ? { artist } : {}),
+      ...(duration ? { duration } : {}),
+      ...(thumbnail ? { thumbnail } : {}),
+    };
+    const { job } = await apiJson('/api/youtube/convert', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+    state.jobs.set(job.id, { ...job, targetPlaylistId });
+    renderJobs();
+    subscribeToJob(job.id, targetPlaylistId);
+  } catch (err) {
+    showToast(err.message || t('toastInvalidUrl'));
+  }
+}
+
+const handledJobs = new Set();
+
+function subscribeToJob(jobId, targetPlaylistId) {
+  let stopped = false;
+  let pollTimer = null;
+  let errors = 0;
+
+  const stop = () => {
+    stopped = true;
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
+  };
+
+  const pollOnce = async () => {
+    if (stopped) return;
+    try {
+      const { job } = await apiJson(`/api/youtube/jobs/${encodeURIComponent(jobId)}`);
+      errors = 0;
+      state.jobs.set(job.id, { ...job, targetPlaylistId });
+      renderJobs();
+      if (job.status === 'completed') {
+        stop();
+        if (!handledJobs.has(job.id)) {
+          handledJobs.add(job.id);
+          if (targetPlaylistId && job.track?.id) {
+            await apiJson(`/api/playlists/${encodeURIComponent(targetPlaylistId)}`, {
+              method: 'PATCH',
+              body: JSON.stringify({ addTrackId: job.track.id }),
+            }).catch(() => {});
+          }
+          showToast(t('toastConverted'));
+          await refreshLibrary();
+        }
+      } else if (job.status === 'failed') {
+        stop();
+      }
+    } catch {
+      errors += 1;
+      if (errors >= 8) stop();
+    }
+  };
+
+  pollOnce();
+  pollTimer = setInterval(pollOnce, 1000);
+}
+
+function renderJobs() {
+  if (!els.jobsContainer) return;
+  els.jobsContainer.innerHTML = '';
+  for (const job of [...state.jobs.values()].reverse()) {
+    const stageText = t(`stage_${job.stage}`) || job.message || '';
+    const card = el('div', { className: 'job-card' }, [
+      el('div', { className: 'job-head' }, [
+        el('strong', { textContent: job.track?.title || stageText }),
+        el('span', { className: 'job-percent', textContent: `${job.percent || 0}%` }),
+      ]),
+      el('div', { className: 'progress-bar' }, [
+        el('div', {
+          className: 'progress-fill',
+          style: `width:${Math.max(3, job.percent || 0)}%`,
+        }),
+      ]),
+      el('div', {
+        style: 'font-size:0.78rem;color:var(--text-muted);margin-top:6px;',
+        textContent: job.status === 'failed' ? job.error || stageText : stageText,
+      }),
+    ]);
+
+    if (job.status === 'running' || job.status === 'queued') {
+      card.appendChild(
+        el('div', { className: 'job-actions' }, [
+          el('button', {
+            type: 'button',
+            className: 'btn btn-ghost',
+            textContent: t('cancelBtn'),
+            onClick: () =>
+              apiJson(`/api/youtube/jobs/${encodeURIComponent(job.id)}/cancel`, { method: 'POST' }),
+          }),
+        ])
+      );
+    }
+    els.jobsContainer.appendChild(card);
+  }
+}
+
+async function handleYouTubeSearch(e) {
+  e.preventDefault();
+  const q = els.ytSearchInput.value.trim();
+  if (!q) return;
+  els.ytSearchBtn.disabled = true;
+  els.ytSearchResults.innerHTML = '<div style="color:var(--text-muted);font-size:0.85rem;">Loading...</div>';
+  try {
+    const { results } = await apiJson(`/api/youtube/search?q=${encodeURIComponent(q)}`);
+    els.ytSearchResults.innerHTML = '';
+    if (!results || results.length === 0) {
+      els.ytSearchResults.appendChild(
+        el('div', { style: 'color:var(--text-muted);font-size:0.85rem;', textContent: t('ytSearchEmpty') })
+      );
+      return;
+    }
+    for (const item of results) {
+      els.ytSearchResults.appendChild(
+        el('div', { className: 'yt-result-card' }, [
+          el('div', { className: 'yt-result-thumb' }, [
+            el('img', { src: item.thumbnail, alt: item.title, loading: 'lazy' }),
+            el('span', { className: 'yt-result-dur', textContent: formatDuration(item.duration) }),
+          ]),
+          el('div', { className: 'yt-result-body' }, [
+            el('div', { className: 'yt-result-title', textContent: item.title }),
+            el('div', { className: 'yt-result-artist', textContent: item.artist }),
+            el('button', {
+              type: 'button',
+              className: 'btn btn-primary',
+              textContent: t('quickConvertBtn'),
+              onClick: () => {
+                els.ytUrlInput.value = item.url;
+                startConversion({
+                  url: item.url,
+                  title: item.title,
+                  artist: item.artist,
+                  duration: item.duration,
+                  thumbnail: item.thumbnail,
+                });
+                window.scrollTo({ top: 0, behavior: 'smooth' });
+              },
+            }),
+          ]),
+        ])
+      );
+    }
+  } catch (err) {
+    els.ytSearchResults.innerHTML = '';
+    showToast(err.message);
+  } finally {
+    els.ytSearchBtn.disabled = false;
+  }
+}
+
+/* UPLOAD LOCAL MP3 */
+async function handleUploadSubmit(e) {
+  e.preventDefault();
+  const files = els.uploadInput.files;
+  if (!files || files.length === 0) {
+    showToast(i18n.lang === 'km' ? 'សូមជ្រើសរើសឯកសារចម្រៀងជាមុនសិន' : 'Please select audio files first');
+    return;
+  }
+  const fd = new FormData();
+  for (const f of files) fd.append('files', f);
+  const artist = els.uploadArtistInput.value.trim();
+  if (artist) fd.append('artist', artist);
+  const targetPlaylistId = els.uploadPlaylistSelect.value || '';
+
+  els.uploadSubmitBtn.disabled = true;
+  els.uploadStatus.textContent = i18n.lang === 'km' ? 'កំពុងបង្ហោះ...' : 'Uploading...';
+  try {
+    const { tracks } = await apiJson('/api/tracks/upload', { method: 'POST', body: fd });
+    if (targetPlaylistId && Array.isArray(tracks)) {
+      for (const tr of tracks) {
+        await apiJson(`/api/playlists/${encodeURIComponent(targetPlaylistId)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ addTrackId: tr.id }),
+        }).catch(() => {});
+      }
+    }
+    els.uploadInput.value = '';
+    els.uploadFileSummary.classList.add('hidden');
+    els.uploadStatus.textContent = `✓ ${t('toastUploaded')} (${tracks?.length || 0})`;
+    showToast(t('toastUploaded'));
+    await refreshLibrary();
+  } catch (err) {
+    els.uploadStatus.textContent = err.message;
+    showToast(err.message);
+  } finally {
+    els.uploadSubmitBtn.disabled = false;
+  }
+}
+
+/* TRACKS MANAGEMENT */
+function getFilteredAdminTracks() {
+  let list = state.tracks;
+  if (state.trackPlaylistFilter !== 'all') {
+    const pl = state.playlists.find((p) => p.id === state.trackPlaylistFilter);
+    const ids = new Set(pl?.trackIds || []);
+    list = list.filter((tr) => ids.has(tr.id));
+  }
+  const q = state.trackSearch.trim().toLowerCase();
+  if (q) {
+    list = list.filter(
+      (tr) =>
+        (tr.title || '').toLowerCase().includes(q) ||
+        (tr.artist || '').toLowerCase().includes(q)
+    );
+  }
+  return list;
+}
+
+function openTrackPlaylistPicker(track) {
+  const buttons = state.playlists.map((pl) =>
+    el('button', {
+      type: 'button',
+      className: 'modal-action-btn',
+      textContent: `${pl.name} (${pl.trackIds.length})`,
+      onClick: async () => {
+        await apiJson(`/api/playlists/${encodeURIComponent(pl.id)}`, {
+          method: 'PATCH',
+          body: JSON.stringify({ addTrackId: track.id }),
+        });
+        closeModal();
+        await refreshLibrary();
+        showToast(`${pl.name} ✓`);
+      },
+    })
+  );
+  openModal(t('addToPlaylist'), buttons);
+}
+
+function renderTracks() {
+  if (!els.trackList) return;
+  const filtered = getFilteredAdminTracks();
+  els.tracksCount.textContent = `${filtered.length} ${t('tracksCount')}`;
+  els.trackList.innerHTML = '';
+
+  const slice = filtered.slice(0, state.trackVisibleLimit);
+  for (const tr of slice) {
+    const coverSrc = tr.coverUrl || `/api/cover/${encodeURIComponent(tr.id)}`;
+    const row = el('div', { className: 'admin-track-row' }, [
+      el('div', { className: 'admin-track-left' }, [
+        el('img', {
+          src: coverSrc,
+          alt: tr.title,
+          loading: 'lazy',
+          onError: (e) => {
+            if (!e.target.dataset.fb) {
+              e.target.dataset.fb = '1';
+              e.target.src = '/icons/icon-192.png';
+            }
+          },
+        }),
+        el('div', { className: 'admin-track-meta' }, [
+          el('strong', { textContent: tr.title }),
+          el('span', {
+            textContent: `${tr.artist || '—'} · ${formatDuration(tr.duration)} · ${formatMb(tr.sizeBytes)}`,
+          }),
+        ]),
+      ]),
+      el('div', { className: 'admin-row-actions' }, [
+        el('button', {
+          type: 'button',
+          className: 'admin-mini-btn',
+          textContent: '▶',
+          title: 'Preview',
+          onClick: () => {
+            els.previewAudio.src = tr.audioUrl || `/api/stream/${encodeURIComponent(tr.id)}`;
+            els.previewAudio.classList.remove('hidden');
+            els.previewAudio.play().catch(() => {});
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'admin-mini-btn',
+          textContent: '+PL',
+          title: t('addToPlaylist'),
+          onClick: () => openTrackPlaylistPicker(tr),
+        }),
+        el('button', {
+          type: 'button',
+          className: 'admin-mini-btn',
+          textContent: '✏️',
+          title: t('editTrack'),
+          onClick: async () => {
+            const newTitle = window.prompt(t('editTitlePrompt'), tr.title);
+            if (newTitle === null) return;
+            const newArtist = window.prompt(t('editArtistPrompt'), tr.artist);
+            if (newArtist === null) return;
+            try {
+              await apiJson(`/api/tracks/${encodeURIComponent(tr.id)}`, {
+                method: 'PATCH',
+                body: JSON.stringify({ title: newTitle, artist: newArtist }),
+              });
+              showToast('✓');
+              await refreshLibrary();
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        }),
+        el('button', {
+          type: 'button',
+          className: 'admin-mini-btn danger',
+          textContent: '🗑️',
+          title: t('deleteTrack'),
+          onClick: async () => {
+            if (!window.confirm(`${t('confirmDelete')}\n${tr.title}`)) return;
+            try {
+              await apiJson(`/api/tracks/${encodeURIComponent(tr.id)}`, { method: 'DELETE' });
+              showToast('✓');
+              await refreshLibrary();
+            } catch (err) {
+              showToast(err.message);
+            }
+          },
+        }),
+      ]),
+    ]);
+    els.trackList.appendChild(row);
+  }
+
+  els.loadMoreBtn.classList.toggle('hidden', filtered.length <= state.trackVisibleLimit);
+}
+
+/* PLAYLISTS MANAGEMENT */
+function renderPlaylists() {
+  if (!els.playlistList) return;
+  const km = i18n.lang === 'km';
+  const sorted = [...state.playlists].sort((a, b) => (b.trackIds?.length || 0) - (a.trackIds?.length || 0));
+  els.playlistsCount.textContent = `${sorted.length}`;
+  els.playlistList.innerHTML = '';
+
+  for (const pl of sorted) {
+    els.playlistList.appendChild(
+      el('div', { className: 'admin-playlist-row' }, [
+        el('div', { className: 'admin-track-meta' }, [
+          el('strong', { textContent: pl.name }),
+          el('span', { textContent: `${pl.trackIds.length} ${t('tracksCount')}` }),
+        ]),
+        el('div', { className: 'admin-row-actions' }, [
+          el('button', {
+            type: 'button',
+            className: 'admin-mini-btn',
+            textContent: km ? '👁️ មើលបទ' : '👁️ View',
+            onClick: () => {
+              state.trackPlaylistFilter = pl.id;
+              state.trackVisibleLimit = PAGE_SIZE;
+              els.trackPlaylistFilter.value = pl.id;
+              renderTracks();
+              switchTab('tracks');
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'admin-mini-btn',
+            textContent: '✏️',
+            onClick: async () => {
+              const name = window.prompt(km ? 'ឈ្មោះ Playlist ថ្មី៖' : 'New playlist name:', pl.name);
+              if (!name || !name.trim()) return;
+              try {
+                await apiJson(`/api/playlists/${encodeURIComponent(pl.id)}`, {
+                  method: 'PATCH',
+                  body: JSON.stringify({ name: name.trim() }),
+                });
+                showToast('✓');
+                await refreshLibrary();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'admin-mini-btn danger',
+            textContent: '🗑️',
+            onClick: async () => {
+              const msg = km
+                ? `លុប Playlist "${pl.name}" មែនទេ? (បទចម្រៀងមិនត្រូវបានលុបទេ)`
+                : `Delete playlist "${pl.name}"? (Tracks stay in library)`;
+              if (!window.confirm(msg)) return;
+              try {
+                await apiJson(`/api/playlists/${encodeURIComponent(pl.id)}`, { method: 'DELETE' });
+                showToast('✓');
+                await refreshLibrary();
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+        ]),
+      ])
+    );
+  }
+}
+
+/* SYSTEM STATUS & CLOUD POOLS */
+function renderStatus() {
+  const origin = window.location.origin;
+  const userUrl = `${origin}/`;
+  const adminUrl = `${origin}/admin`;
+  if (els.userUrlDisplay) els.userUrlDisplay.textContent = userUrl;
+  if (els.adminUrlDisplay) els.adminUrlDisplay.textContent = adminUrl;
+
+  if (els.healthGrid) {
+    els.healthGrid.innerHTML = '';
+    const h = state.health;
+    const km = i18n.lang === 'km';
+    const items = [
+      { label: km ? 'បទចម្រៀងសរុប' : 'Total Tracks', val: `${state.tracks.length}`, ok: true },
+      { label: km ? 'Playlist សរុប' : 'Total Playlists', val: `${state.playlists.length}`, ok: true },
+      {
+        label: 'Cloud Storage',
+        val: h?.cloud?.storageProviderLabel || '—',
+        ok: Boolean(h?.cloud?.enabled),
+      },
+      {
+        label: 'YouTube Converter',
+        val: h?.converterSupported
+          ? km
+            ? 'រួចរាល់ ✓'
+            : 'Ready ✓'
+          : h?.converterRemote
+          ? km
+            ? 'Remote (Vercel)'
+            : 'Remote (Vercel)'
+          : km
+          ? 'ប្រើលើ PC Local'
+          : 'PC Local Only',
+        ok: Boolean(h?.converterSupported),
+      },
+      {
+        label: 'AI Lyrics (Gemini)',
+        val: h?.ai?.lyricsEnabled ? 'ON ✓' : 'OFF',
+        ok: Boolean(h?.ai?.lyricsEnabled),
+      },
+      {
+        label: 'Admin PIN (APP_PASSCODE)',
+        val: h?.passcodeRequired ? (km ? 'បានបើកការពារ 🔒' : 'Protected 🔒') : km ? 'មិនទាន់ដាក់ PIN' : 'Not set',
+        ok: Boolean(h?.passcodeRequired),
+      },
+    ];
+    for (const item of items) {
+      els.healthGrid.appendChild(
+        el('div', { className: 'health-item' }, [
+          el('strong', { textContent: item.label }),
+          el('span', { className: item.ok ? 'ok-text' : '', textContent: item.val }),
+        ])
+      );
+    }
+  }
+
+  if (els.poolsList) {
+    els.poolsList.innerHTML = '';
+    const byHost = new Map();
+    for (const tr of state.tracks) {
+      let host = 'Local';
+      if (tr.audioUrl && /^https?:\/\//i.test(tr.audioUrl)) {
+        try {
+          host = new URL(tr.audioUrl).host;
+        } catch {}
+      }
+      const cur = byHost.get(host) || { count: 0, bytes: 0 };
+      cur.count += 1;
+      cur.bytes += Number(tr.sizeBytes) || 0;
+      byHost.set(host, cur);
+    }
+
+    let idx = 0;
+    for (const [host, stat] of byHost.entries()) {
+      idx += 1;
+      const usedMb = stat.bytes / (1024 * 1024);
+      const pct = Math.min(100, Math.round((usedMb / 1024) * 100));
+      els.poolsList.appendChild(
+        el('div', { className: 'admin-pool-card' }, [
+          el('div', { className: 'admin-pool-head' }, [
+            el('strong', { textContent: `Pool ${idx} · ${host}` }),
+            el('span', { textContent: `${stat.count} ${t('tracksCount')} · ${usedMb.toFixed(1)} MB / 1024 MB (${pct}%)` }),
+          ]),
+          el('div', { className: 'progress-bar' }, [
+            el('div', { className: 'progress-fill', style: `width:${pct}%` }),
+          ]),
+        ])
+      );
+    }
+  }
+
+  if (els.qrCard && state.health?.qrDataUrl && state.health?.lanUrls?.length) {
+    els.qrCard.classList.remove('hidden');
+    els.qrImg.src = state.health.qrDataUrl;
+    els.lanUrls.innerHTML = '';
+    for (const u of state.health.lanUrls) {
+      els.lanUrls.appendChild(el('div', { textContent: `User: ${u}/` }));
+      els.lanUrls.appendChild(el('div', { textContent: `Admin: ${u}/admin` }));
+    }
+  }
+}
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    showToast(`${t('toastCopiedUrl')} ✓`);
+  } catch {
+    window.prompt('Copy URL:', text);
+  }
+}
+
+function bindEvents() {
+  els.themeToggle?.addEventListener('click', openThemePickerModal);
+  els.langToggle?.addEventListener('click', () => {
+    i18n.setLang(i18n.lang === 'km' ? 'en' : 'km');
+    applyLanguage();
+  });
+  els.adminAuthBtn?.addEventListener('click', () => promptPasscodeModal());
+
+  for (const btn of els.tabBtns) {
+    btn.addEventListener('click', () => switchTab(btn.dataset.adminTab));
+  }
+
+  els.ytPasteBtn?.addEventListener('click', async () => {
+    try {
+      const txt = await navigator.clipboard.readText();
+      if (txt) {
+        els.ytUrlInput.value = txt.trim();
+        handlePreviewUrl();
+      }
+    } catch {
+      els.ytUrlInput.focus();
+    }
+  });
+  els.ytPreviewBtn?.addEventListener('click', handlePreviewUrl);
+
+  for (const chip of els.qualityChips) {
+    chip.addEventListener('click', () => {
+      state.selectedBitrate = Number(chip.dataset.bitrate) || 64;
+      for (const c of els.qualityChips) c.classList.toggle('active', c === chip);
+    });
+  }
+
+  els.ytConvertForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const url = els.ytUrlInput.value.trim();
+    if (!url) return;
+    const useCustom = state.previewedUrl && !els.ytPreviewCard.classList.contains('hidden');
+    await startConversion({
+      url,
+      title: useCustom ? els.ytCustomTitle.value.trim() : undefined,
+      artist: useCustom ? els.ytCustomArtist.value.trim() : undefined,
+      duration: useCustom ? state.previewedMeta?.duration : undefined,
+      thumbnail: useCustom ? state.previewedMeta?.thumbnail : undefined,
+    });
+  });
+
+  els.ytSearchForm?.addEventListener('submit', handleYouTubeSearch);
+
+  els.uploadInput?.addEventListener('change', () => {
+    const count = els.uploadInput.files?.length || 0;
+    if (count > 0) {
+      els.uploadFileSummary.textContent = `${count} files selected`;
+      els.uploadFileSummary.classList.remove('hidden');
+    } else {
+      els.uploadFileSummary.classList.add('hidden');
+    }
+  });
+  els.uploadForm?.addEventListener('submit', handleUploadSubmit);
+
+  els.trackSearch?.addEventListener('input', (e) => {
+    state.trackSearch = e.target.value;
+    state.trackVisibleLimit = PAGE_SIZE;
+    renderTracks();
+  });
+  els.trackPlaylistFilter?.addEventListener('change', (e) => {
+    state.trackPlaylistFilter = e.target.value;
+    state.trackVisibleLimit = PAGE_SIZE;
+    renderTracks();
+  });
+  els.refreshBtn?.addEventListener('click', refreshLibrary);
+  els.loadMoreBtn?.addEventListener('click', () => {
+    state.trackVisibleLimit += PAGE_SIZE;
+    renderTracks();
+  });
+
+  els.createPlaylistForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const name = els.newPlaylistName.value.trim();
+    if (!name) return;
+    try {
+      await apiJson('/api/playlists', { method: 'POST', body: JSON.stringify({ name }) });
+      els.newPlaylistName.value = '';
+      showToast(`${name} ✓`);
+      await refreshLibrary();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  els.copyUserUrlBtn?.addEventListener('click', () => copyText(`${window.location.origin}/`));
+  els.copyAdminUrlBtn?.addEventListener('click', () => copyText(`${window.location.origin}/admin`));
+
+  els.modalCloseBtn?.addEventListener('click', closeModal);
+  els.modalBackdrop?.addEventListener('click', (e) => {
+    if (e.target === els.modalBackdrop) closeModal();
+  });
+}
+
+async function init() {
+  applyTheme(state.theme, { persist: false });
+  bindEvents();
+  applyLanguage();
+  await Promise.all([refreshAuthStatus(), refreshLibrary(), refreshHealth()]);
+}
+
+init();

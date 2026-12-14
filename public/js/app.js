@@ -799,14 +799,6 @@ function renderFilters() {
     },
   });
   els.filterStrip.appendChild(mixBtn);
-
-  const addPlBtn = el('button', {
-    type: 'button',
-    className: 'chip',
-    textContent: t('newPlaylistBtn'),
-    onClick: handleCreatePlaylist,
-  });
-  els.filterStrip.appendChild(addPlBtn);
 }
 
 function renderArtistDirectory(era = 'modern') {
@@ -1130,54 +1122,6 @@ function openTrackMenu(track) {
       onClick: () => closeModal(),
     }),
   ];
-
-  if (state.playlists.length > 0) {
-    actions.push(
-      el('button', {
-        type: 'button',
-        className: 'modal-action-btn',
-        textContent: t('addToPlaylist'),
-        onClick: () => openPlaylistPicker(track),
-      })
-    );
-  }
-
-  actions.push(
-    el('button', {
-      type: 'button',
-      className: 'modal-action-btn',
-      textContent: t('editTrack'),
-      onClick: async () => {
-        closeModal();
-        const newTitle = window.prompt(t('editTitlePrompt'), track.title);
-        if (newTitle === null) return;
-        const newArtist = window.prompt(t('editArtistPrompt'), track.artist);
-        if (newArtist === null) return;
-        const { track: updated } = await apiJson(`/api/tracks/${encodeURIComponent(track.id)}`, {
-          method: 'PATCH',
-          body: JSON.stringify({ title: newTitle, artist: newArtist }),
-        });
-        const idx = state.tracks.findIndex((x) => x.id === updated.id);
-        if (idx !== -1) state.tracks[idx] = updated;
-        player.syncUpdatedTrack(updated);
-        renderTracks();
-        updateNowPlayingUI();
-      },
-    }),
-    el('button', {
-      type: 'button',
-      className: 'modal-action-btn danger',
-      textContent: t('deleteTrack'),
-      onClick: async () => {
-        closeModal();
-        if (!window.confirm(t('confirmDelete'))) return;
-        await apiJson(`/api/tracks/${encodeURIComponent(track.id)}`, { method: 'DELETE' });
-        await deleteOfflineTrack(track.id).catch(() => {});
-        player.removeTrackFromQueue(track.id);
-        await refreshLibrary();
-      },
-    })
-  );
 
   openModal(track.title, actions);
 }

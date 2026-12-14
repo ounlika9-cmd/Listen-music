@@ -24,6 +24,10 @@ export async function createApp() {
     res.sendFile(path.join(PUBLIC_DIR, 'manifest.webmanifest'));
   });
 
+  app.get('/admin', (_req, res) => {
+    res.sendFile(path.join(PUBLIC_DIR, 'admin.html'));
+  });
+
   app.use(express.static(PUBLIC_DIR, { maxAge: '1h' }));
 
   app.use((err, _req, res, _next) => {
