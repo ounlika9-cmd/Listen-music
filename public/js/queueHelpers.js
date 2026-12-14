@@ -252,3 +252,45 @@ export function replaceLyricPhrasePreserveTimestamps(rawLyrics, findText, replac
     replacedCount,
   };
 }
+
+/**
+ * Normalizes a persisted filter chip order against the canonical default list,
+ * removing unknown/duplicate IDs and appending any newly introduced chips.
+ */
+export function normalizeFilterOrder(savedOrder, defaultOrder) {
+  const defaults = Array.isArray(defaultOrder) ? [...defaultOrder] : [];
+  const validSet = new Set(defaults);
+  const result = [];
+  if (Array.isArray(savedOrder)) {
+    for (const id of savedOrder) {
+      if (validSet.has(id) && !result.includes(id)) {
+        result.push(id);
+      }
+    }
+  }
+  for (const id of defaults) {
+    if (!result.includes(id)) {
+      result.push(id);
+    }
+  }
+  return result;
+}
+
+/**
+ * Moves `fromId` before or after `toId` inside an ordered list of chip IDs.
+ */
+export function reorderFilterItems(order, fromId, toId, insertAfter = false) {
+  if (!Array.isArray(order) || !fromId || !toId || fromId === toId) {
+    return Array.isArray(order) ? [...order] : [];
+  }
+  const list = [...order];
+  const fromIdx = list.indexOf(fromId);
+  const toIdx = list.indexOf(toId);
+  if (fromIdx === -1 || toIdx === -1) return list;
+
+  list.splice(fromIdx, 1);
+  const nextToIdx = list.indexOf(toId);
+  const targetIdx = insertAfter ? nextToIdx + 1 : nextToIdx;
+  list.splice(targetIdx, 0, fromId);
+  return list;
+}

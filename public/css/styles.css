@@ -464,6 +464,37 @@ input {
   color: var(--accent-soft);
 }
 
+.filter-strip--reordering {
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.chip--reorderable {
+  position: relative;
+  cursor: grab;
+  transition: transform 0.16s ease, opacity 0.16s ease, box-shadow 0.16s ease, border-color 0.16s ease;
+}
+
+.chip--reorderable:active {
+  cursor: grabbing;
+}
+
+.chip--dragging {
+  opacity: 0.48;
+  transform: scale(0.95);
+  border-style: dashed !important;
+  cursor: grabbing;
+}
+
+.chip--drop-before {
+  box-shadow: -3px 0 0 0 var(--accent-bright), 0 0 12px rgba(var(--accent-rgb), 0.35);
+}
+
+.chip--drop-after {
+  box-shadow: 3px 0 0 0 var(--accent-bright), 0 0 12px rgba(var(--accent-rgb), 0.35);
+}
+
 .offline-sync-banner {
   display: flex;
   flex-direction: column;

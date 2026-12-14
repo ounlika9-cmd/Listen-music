@@ -11,9 +11,11 @@ import {
 import { BackgroundAudioEngine } from './player.js';
 import {
   interleaveByArtist,
+  normalizeFilterOrder,
   parseLyrics,
   propagateRepeatedLyricEdits,
   rankPopularTracks,
+  reorderFilterItems,
   replaceLyricPhrasePreserveTimestamps,
 } from './queueHelpers.js';
 import {
@@ -26,6 +28,28 @@ import {
 const i18n = createI18n(localStorage.getItem('sorasound_lang') || 'km');
 const player = new BackgroundAudioEngine();
 
+const FILTER_ORDER_STORAGE_KEY = 'sorasound_filter_order';
+const DEFAULT_FILTER_ORDER = [
+  'all',
+  'popular',
+  'artists-modern',
+  'artists-classic',
+  'playlists-special',
+  'favorites',
+  'offline',
+  'mix-artists',
+];
+
+function loadSavedFilterOrder() {
+  try {
+    const raw = localStorage.getItem(FILTER_ORDER_STORAGE_KEY);
+    const parsed = raw ? JSON.parse(raw) : null;
+    return normalizeFilterOrder(parsed, DEFAULT_FILTER_ORDER);
+  } catch {
+    return [...DEFAULT_FILTER_ORDER];
+  }
+}
+
 const state = {
   tracks: [],
   playlists: [],
@@ -36,6 +60,7 @@ const state = {
   syncProgressDone: 0,
   syncProgressTotal: 0,
   mixArtists: localStorage.getItem('sorasound_mix_artists') !== 'false',
+  filterOrder: loadSavedFilterOrder(),
   theme: normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY)),
   showLyrics: localStorage.getItem('sorasound_show_lyrics') !== 'false',
   autoAiLyrics: localStorage.getItem('sorasound_auto_ai_lyrics') !== 'false',
@@ -807,7 +832,179 @@ function isArtistPlaylistSelected() {
   );
 }
 
+let draggedFilterId = null;
+let suppressFilterClickUntil = 0;
+
+function clearFilterDropIndicators() {
+  els.filterStrip
+    ?.querySelectorAll('.chip--dragging, .chip--drop-before, .chip--drop-after')
+    .forEach((node) => {
+      node.classList.remove('chip--dragging', 'chip--drop-before', 'chip--drop-after');
+    });
+  els.filterStrip?.classList.remove('filter-strip--reordering');
+}
+
+function commitFilterReorder(fromId, toId, insertAfter) {
+  if (!fromId || !toId || fromId === toId) return;
+  const current = normalizeFilterOrder(state.filterOrder, DEFAULT_FILTER_ORDER);
+  const next = reorderFilterItems(current, fromId, toId, insertAfter);
+  if (next.join('|') === current.join('|')) return;
+
+  state.filterOrder = next;
+  try {
+    localStorage.setItem(FILTER_ORDER_STORAGE_KEY, JSON.stringify(next));
+  } catch {}
+  suppressFilterClickUntil = Date.now() + 260;
+  renderFilters();
+  showToast(t('filterOrderSaved'));
+}
+
+function attachFilterChipDrag(btn, chipId) {
+  btn.draggable = true;
+  btn.dataset.filterId = chipId;
+  btn.title = t('filterDragHint');
+
+  // Desktop mouse HTML5 drag-and-drop
+  btn.addEventListener('dragstart', (e) => {
+    draggedFilterId = chipId;
+    btn.classList.add('chip--dragging');
+    els.filterStrip.classList.add('filter-strip--reordering');
+    if (e.dataTransfer) {
+      e.dataTransfer.effectAllowed = 'move';
+      e.dataTransfer.setData('text/plain', chipId);
+    }
+  });
+
+  btn.addEventListener('dragover', (e) => {
+    if (!draggedFilterId || draggedFilterId === chipId) return;
+    e.preventDefault();
+    if (e.dataTransfer) e.dataTransfer.dropEffect = 'move';
+    const rect = btn.getBoundingClientRect();
+    const after = e.clientX > rect.left + rect.width / 2;
+    els.filterStrip
+      .querySelectorAll('.chip--drop-before, .chip--drop-after')
+      .forEach((n) => n.classList.remove('chip--drop-before', 'chip--drop-after'));
+    btn.classList.add(after ? 'chip--drop-after' : 'chip--drop-before');
+  });
+
+  btn.addEventListener('dragleave', () => {
+    btn.classList.remove('chip--drop-before', 'chip--drop-after');
+  });
+
+  btn.addEventListener('drop', (e) => {
+    e.preventDefault();
+    const sourceId = draggedFilterId || e.dataTransfer?.getData('text/plain');
+    const rect = btn.getBoundingClientRect();
+    const after = e.clientX > rect.left + rect.width / 2;
+    clearFilterDropIndicators();
+    draggedFilterId = null;
+    if (sourceId && sourceId !== chipId) {
+      commitFilterReorder(sourceId, chipId, after);
+    }
+  });
+
+  btn.addEventListener('dragend', () => {
+    clearFilterDropIndicators();
+    draggedFilterId = null;
+  });
+
+  // Mobile touch long-press (~300ms) drag-and-drop (preserves normal horizontal swipe)
+  let holdTimer = null;
+  let touchDragging = false;
+  let startX = 0;
+  let startY = 0;
+  let dropTargetId = null;
+  let dropInsertAfter = false;
+
+  const cancelTouchHold = () => {
+    if (holdTimer) {
+      clearTimeout(holdTimer);
+      holdTimer = null;
+    }
+  };
+
+  btn.addEventListener(
+    'touchstart',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      startX = touch.clientX;
+      startY = touch.clientY;
+      dropTargetId = null;
+      touchDragging = false;
+      cancelTouchHold();
+      holdTimer = setTimeout(() => {
+        touchDragging = true;
+        draggedFilterId = chipId;
+        btn.classList.add('chip--dragging');
+        els.filterStrip.classList.add('filter-strip--reordering');
+        try {
+          navigator.vibrate?.(20);
+        } catch {}
+      }, 300);
+    },
+    { passive: true }
+  );
+
+  btn.addEventListener(
+    'touchmove',
+    (e) => {
+      if (e.touches.length !== 1) return;
+      const touch = e.touches[0];
+      if (!touchDragging) {
+        if (Math.hypot(touch.clientX - startX, touch.clientY - startY) > 10) {
+          cancelTouchHold();
+        }
+        return;
+      }
+      e.preventDefault();
+
+      // Gentle edge auto-scroll inside horizontal filter strip
+      const stripRect = els.filterStrip.getBoundingClientRect();
+      if (touch.clientX < stripRect.left + 38) {
+        els.filterStrip.scrollLeft -= 12;
+      } else if (touch.clientX > stripRect.right - 38) {
+        els.filterStrip.scrollLeft += 12;
+      }
+
+      const hovered = document.elementFromPoint(touch.clientX, touch.clientY)?.closest?.('.chip[data-filter-id]');
+      els.filterStrip
+        .querySelectorAll('.chip--drop-before, .chip--drop-after')
+        .forEach((n) => n.classList.remove('chip--drop-before', 'chip--drop-after'));
+
+      if (hovered && hovered.dataset.filterId && hovered.dataset.filterId !== chipId) {
+        const rect = hovered.getBoundingClientRect();
+        dropTargetId = hovered.dataset.filterId;
+        dropInsertAfter = touch.clientX > rect.left + rect.width / 2;
+        hovered.classList.add(dropInsertAfter ? 'chip--drop-after' : 'chip--drop-before');
+      } else {
+        dropTargetId = null;
+      }
+    },
+    { passive: false }
+  );
+
+  const finishTouch = (commit) => {
+    cancelTouchHold();
+    if (!touchDragging) return;
+    const targetId = dropTargetId;
+    const after = dropInsertAfter;
+    touchDragging = false;
+    dropTargetId = null;
+    draggedFilterId = null;
+    clearFilterDropIndicators();
+    suppressFilterClickUntil = Date.now() + 320;
+    if (commit && targetId && targetId !== chipId) {
+      commitFilterReorder(chipId, targetId, after);
+    }
+  };
+
+  btn.addEventListener('touchend', () => finishTouch(true));
+  btn.addEventListener('touchcancel', () => finishTouch(false));
+}
+
 function renderFilters() {
+  const prevScrollLeft = els.filterStrip.scrollLeft;
   els.filterStrip.innerHTML = '';
   const specialCount = state.playlists.filter((p) => getArtistEra(p) === 'special').length;
   const modernCount = state.playlists.filter((p) => getArtistEra(p) === 'modern').length;
@@ -826,38 +1023,70 @@ function renderFilters() {
     state.activeFilter === 'artists-classic' ||
     (selectedPl && getArtistEra(selectedPl) === 'classic');
 
-  const items = [
-    { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' },
-    { id: 'popular', label: t('filterPopular'), extraClass: 'popular-chip' },
-    {
-      id: 'playlists-special',
-      label: `${t('filterSpecialPlaylists')} (${specialCount})`,
-      extraClass: 'special-playlists-chip',
-      active: Boolean(inSpecialFlow),
-    },
-    {
-      id: 'artists-modern',
-      label: `${t('filterModernArtists')} (${modernCount})`,
-      extraClass: 'artists-chip',
-      active: Boolean(inModernFlow),
-    },
-    {
-      id: 'artists-classic',
-      label: `${t('filterClassicArtists')} (${classicCount})`,
-      extraClass: 'classic-artists-chip',
-      active: Boolean(inClassicFlow),
-    },
-    { id: 'favorites', label: t('filterFavorites'), extraClass: '' },
-    { id: 'offline', label: `${t('filterOffline')} (${state.offlineIds.size})`, extraClass: '' },
-  ];
+  const itemMap = new Map([
+    ['all', { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' }],
+    ['popular', { id: 'popular', label: t('filterPopular'), extraClass: 'popular-chip' }],
+    [
+      'artists-modern',
+      {
+        id: 'artists-modern',
+        label: `${t('filterModernArtists')} (${modernCount})`,
+        extraClass: 'artists-chip',
+        active: Boolean(inModernFlow),
+      },
+    ],
+    [
+      'artists-classic',
+      {
+        id: 'artists-classic',
+        label: `${t('filterClassicArtists')} (${classicCount})`,
+        extraClass: 'classic-artists-chip',
+        active: Boolean(inClassicFlow),
+      },
+    ],
+    [
+      'playlists-special',
+      {
+        id: 'playlists-special',
+        label: `${t('filterSpecialPlaylists')} (${specialCount})`,
+        extraClass: 'special-playlists-chip',
+        active: Boolean(inSpecialFlow),
+      },
+    ],
+    ['favorites', { id: 'favorites', label: t('filterFavorites'), extraClass: '' }],
+    ['offline', { id: 'offline', label: `${t('filterOffline')} (${state.offlineIds.size})`, extraClass: '' }],
+    [
+      'mix-artists',
+      {
+        id: 'mix-artists',
+        label: `⇄ ${t('mixArtistsBtn')}`,
+        extraClass: '',
+        active: Boolean(state.mixArtists),
+        isMixToggle: true,
+      },
+    ],
+  ]);
 
-  for (const item of items) {
+  const orderedIds = normalizeFilterOrder(state.filterOrder, DEFAULT_FILTER_ORDER);
+  state.filterOrder = orderedIds;
+
+  for (const id of orderedIds) {
+    const item = itemMap.get(id);
+    if (!item) continue;
     const isActive = item.active !== undefined ? item.active : state.activeFilter === item.id;
     const btn = el('button', {
       type: 'button',
-      className: `chip ${item.extraClass} ${isActive ? 'active' : ''}`.trim(),
+      className: `chip chip--reorderable ${item.extraClass} ${isActive ? 'active' : ''}`.trim(),
       textContent: item.label,
       onClick: () => {
+        if (Date.now() < suppressFilterClickUntil) return;
+        if (item.isMixToggle) {
+          state.mixArtists = !state.mixArtists;
+          localStorage.setItem('sorasound_mix_artists', String(state.mixArtists));
+          renderFilters();
+          renderTracks();
+          return;
+        }
         if (
           isArtistPlaylistSelected() &&
           ((item.id === 'playlists-special' && inSpecialFlow) ||
@@ -879,21 +1108,11 @@ function renderFilters() {
         renderTracks();
       },
     });
+    attachFilterChipDrag(btn, item.id);
     els.filterStrip.appendChild(btn);
   }
 
-  const mixBtn = el('button', {
-    type: 'button',
-    className: `chip ${state.mixArtists ? 'active' : ''}`,
-    textContent: `⇄ ${t('mixArtistsBtn')}`,
-    onClick: () => {
-      state.mixArtists = !state.mixArtists;
-      localStorage.setItem('sorasound_mix_artists', String(state.mixArtists));
-      renderFilters();
-      renderTracks();
-    },
-  });
-  els.filterStrip.appendChild(mixBtn);
+  els.filterStrip.scrollLeft = prevScrollLeft;
 }
 
 function returnToArtistDirectory(era = 'modern') {

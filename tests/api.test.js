@@ -906,3 +906,24 @@ test('rankPopularTracks ranks by playCount, boosts favorites, and diversifies un
   // Remaining unplayed slots should diversify artists (not two consecutive Artist A)
   assert.notEqual(ranked[3].artist, ranked[4].artist);
 });
+
+test('normalizeFilterOrder & reorderFilterItems preserve defaults and move filter chips cleanly', async () => {
+  const { normalizeFilterOrder, reorderFilterItems } = await import('../public/js/queueHelpers.js');
+  const defaults = ['all', 'popular', 'artists-modern', 'artists-classic', 'playlists-special', 'favorites', 'offline', 'mix-artists'];
+
+  // Unknown & duplicate IDs are removed and missing defaults are appended
+  assert.deepEqual(
+    normalizeFilterOrder(['playlists-special', 'unknown', 'all', 'all'], defaults),
+    ['playlists-special', 'all', 'popular', 'artists-modern', 'artists-classic', 'favorites', 'offline', 'mix-artists']
+  );
+
+  // Move playlists-special before artists-modern (insertAfter = false)
+  const movedBefore = reorderFilterItems(defaults, 'playlists-special', 'artists-modern', false);
+  assert.equal(movedBefore.indexOf('playlists-special'), 2);
+  assert.equal(movedBefore.indexOf('artists-modern'), 3);
+
+  // Move popular after favorites (insertAfter = true)
+  const movedAfter = reorderFilterItems(defaults, 'popular', 'favorites', true);
+  assert.equal(movedAfter.indexOf('popular'), movedAfter.indexOf('favorites') + 1);
+  assert.equal(movedAfter.length, defaults.length);
+});
