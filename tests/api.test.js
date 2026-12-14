@@ -927,3 +927,49 @@ test('normalizeFilterOrder & reorderFilterItems preserve defaults and move filte
   assert.equal(movedAfter.indexOf('popular'), movedAfter.indexOf('favorites') + 1);
   assert.equal(movedAfter.length, defaults.length);
 });
+
+test('Auto-playlist router links Khmer New Year track into both New Year & Artist playlists without duplicating track', async () => {
+  const { isKhmerNewYearTrack, findAutoTargetPlaylistIds } = await import('../server/autoPlaylistRouter.js');
+  const { addTrack, createPlaylist, deletePlaylist, deleteTrack, readLibrary } = await import('../server/libraryStore.js');
+
+  assert.equal(isKhmerNewYearTrack({ title: 'រាំវង់ឆ្នាំថ្មីកម្ពុជា', artist: 'ខេម' }), true);
+  assert.equal(isKhmerNewYearTrack({ title: 'សង្ក្រាន្តស្គាល់ស្នេហ៍', artist: 'វណ្ណដា' }), true);
+  assert.equal(isKhmerNewYearTrack({ title: 'កន្ទ្រឹមហុយដី', artist: 'ចឺម' }), true);
+  assert.equal(isKhmerNewYearTrack({ title: 'បងយំព្រោះអាណិតអូន', artist: 'ខេម' }), false);
+
+  // Guard against ខេម vs ខេមរៈ សិរីមន្ត collision
+  const mockPls = [
+    { id: 'pl-ny', name: 'កម្រងបទចូលឆ្នាំ' },
+    { id: 'pl-khem', name: 'ខេម' },
+    { id: 'pl-ksm', name: 'ខេមរៈ សិរីមន្ត' },
+  ];
+  const idsKsm = findAutoTargetPlaylistIds({ title: 'រាំវង់កម្ពុជា', artist: 'ខេមរៈ សិរីមន្ត' }, mockPls);
+  assert.deepEqual(idsKsm.sort(), ['pl-ksm', 'pl-ny']);
+  assert.ok(!idsKsm.includes('pl-khem'), 'ខេមរៈ សិរីមន្ត must not falsely match ខេម');
+
+  // End-to-end local store verification: 1 single track record linked to BOTH playlists
+  const nyPl = await createPlaylist('កម្រងបទចូលឆ្នាំ');
+  const khemPl = await createPlaylist('ខេម');
+  const beforeCount = (await readLibrary()).tracks.length;
+  const track = await addTrack({
+    id: 'test-auto-ny-1',
+    title: 'រាំវង់ចូលឆ្នាំភូមិយើង',
+    artist: 'ខេម',
+    duration: 210,
+    bitrate: 64,
+    sizeBytes: 1024,
+  });
+
+  try {
+    const lib = await readLibrary();
+    assert.equal(lib.tracks.length, beforeCount + 1, 'Track must be stored ONCE (never duplicated)');
+    const nyAfter = lib.playlists.find((p) => p.id === nyPl.id);
+    const khemAfter = lib.playlists.find((p) => p.id === khemPl.id);
+    assert.ok(nyAfter.trackIds.includes(track.id), 'Should auto-link into កម្រងបទចូលឆ្នាំ');
+    assert.ok(khemAfter.trackIds.includes(track.id), 'Should auto-link into ខេម');
+  } finally {
+    await deleteTrack(track.id);
+    await deletePlaylist(nyPl.id);
+    await deletePlaylist(khemPl.id);
+  }
+});

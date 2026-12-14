@@ -9,6 +9,7 @@ import {
   isSupabaseConfigured,
   removeFromSupabaseStorage,
 } from './supabaseClient.js';
+import { findAutoTargetPlaylistIds } from './autoPlaylistRouter.js';
 
 const DEFAULT_LIBRARY = {
   tracks: [],
@@ -134,6 +135,43 @@ async function writeLibraryRaw(data) {
   await fs.rename(tmpPath, LIBRARY_PATH);
 }
 
+async function autoLinkTrackInSupabase(savedTrack) {
+  try {
+    const admin = getSupabaseAdminClient();
+    const { data: playlists, error } = await admin.from('playlists').select('id, name');
+    if (error || !playlists?.length) return;
+    const targetIds = findAutoTargetPlaylistIds(savedTrack, playlists);
+    if (targetIds.length === 0) return;
+
+    for (const plId of targetIds) {
+      const { data: exists } = await admin
+        .from('playlist_tracks')
+        .select('track_id')
+        .eq('playlist_id', plId)
+        .eq('track_id', savedTrack.id)
+        .maybeSingle();
+      if (exists) continue;
+
+      const { data: links } = await admin
+        .from('playlist_tracks')
+        .select('position')
+        .eq('playlist_id', plId)
+        .order('position', { ascending: false })
+        .limit(1);
+      const nextPos = (links?.[0]?.position ?? -1) + 1;
+
+      await admin
+        .from('playlist_tracks')
+        .upsert(
+          { playlist_id: plId, track_id: savedTrack.id, position: nextPos },
+          { onConflict: 'playlist_id,track_id', ignoreDuplicates: true }
+        );
+    }
+  } catch (err) {
+    console.warn('Auto playlist link warning:', err?.message || err);
+  }
+}
+
 export async function addTrack(track) {
   if (isSupabaseConfigured()) {
     const admin = getSupabaseAdminClient();
@@ -159,7 +197,9 @@ export async function addTrack(track) {
 
     const { data, error } = await admin.from('tracks').upsert(row).select('*').single();
     if (error) throw new Error(error.message);
-    return mapDbTrack(data);
+    const saved = mapDbTrack(data);
+    await autoLinkTrackInSupabase(saved);
+    return saved;
   }
 
   return withLock(async () => {
@@ -169,6 +209,16 @@ export async function addTrack(track) {
     delete clean.coverUrl;
     lib.tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
     lib.tracks.unshift(clean);
+
+    // Auto-link single track ID into matching Khmer New Year & artist playlists (zero duplicate tracks)
+    const targetIds = findAutoTargetPlaylistIds(clean, lib.playlists);
+    for (const plId of targetIds) {
+      const pl = lib.playlists.find((p) => p.id === plId);
+      if (pl && !pl.trackIds.includes(clean.id)) {
+        pl.trackIds.push(clean.id);
+      }
+    }
+
     await writeLibraryRaw(lib);
     return mapLocalTrack(clean);
   });
@@ -225,7 +275,11 @@ export async function updateTrack(id, patch) {
       .select('*')
       .single();
     if (error) throw new Error(error.message);
-    return mapDbTrack(data);
+    const saved = mapDbTrack(data);
+    if (updates.title || updates.artist) {
+      await autoLinkTrackInSupabase(saved);
+    }
+    return saved;
   }
 
   return withLock(async () => {
@@ -247,6 +301,15 @@ export async function updateTrack(id, patch) {
     };
 
     tracks[index] = updated;
+    if (patch.title || patch.artist) {
+      const targetIds = findAutoTargetPlaylistIds(updated, lib.playlists);
+      for (const plId of targetIds) {
+        const pl = lib.playlists.find((p) => p.id === plId);
+        if (pl && !pl.trackIds.includes(updated.id)) {
+          pl.trackIds.push(updated.id);
+        }
+      }
+    }
     await writeLibraryRaw({ tracks, playlists: lib.playlists });
     return mapLocalTrack(updated);
   });
