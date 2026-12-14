@@ -996,3 +996,32 @@ test('Auto-playlist router links Khmer New Year & Dance tracks into special + Ar
     await deletePlaylist(khemPl.id);
   }
 });
+
+test('sortTracksByReleaseYear orders newest years at the top and mixes artists only within the same year', async () => {
+  const { sortTracksByReleaseYear, getTrackReleaseMeta } = await import('../public/js/queueHelpers.js');
+  assert.deepEqual(getTrackReleaseMeta({ album: '2026-04-12' }), { releaseDate: '2026-04-12', releaseYear: 2026 });
+  assert.deepEqual(getTrackReleaseMeta({ album: 'YouTube MP3' }), { releaseDate: '', releaseYear: 0 });
+
+  const tracks = [
+    { id: 'old-1', title: 'Old Classic', artist: 'A', album: '1970-01-01', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'y24-1', title: 'Hit 2024', artist: 'B', album: '2024-06-01', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'y26-1', title: 'Early 2026', artist: 'A', album: '2026-01-15', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'y26-2', title: 'Late 2026', artist: 'A', album: '2026-11-20', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'y26-3', title: 'Mid 2026', artist: 'C', album: '2026-07-05', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'y25-1', title: 'Hit 2025', artist: 'D', album: '2025-08-10', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'unk-1', title: 'Unknown Year', artist: 'E', album: 'YouTube MP3', createdAt: '2026-12-14T10:00:00Z' },
+  ];
+
+  // Strict chronological mode
+  const strict = sortTracksByReleaseYear(tracks, { mixArtists: false });
+  assert.deepEqual(strict.map((t) => t.id), ['y26-2', 'y26-3', 'y26-1', 'y25-1', 'y24-1', 'old-1', 'unk-1']);
+
+  // Mix-artists mode: ALL 2026 tracks stay strictly above 2025, 2024, 1970, unknown!
+  const mixed = sortTracksByReleaseYear(tracks, { mixArtists: true });
+  assert.deepEqual(
+    mixed.map((t) => getTrackReleaseMeta(t).releaseYear),
+    [2026, 2026, 2026, 2025, 2024, 1970, 0]
+  );
+  // Within 2026, the two Artist A tracks are separated by Artist C!
+  assert.notEqual(mixed[0].artist, mixed[1].artist);
+});

@@ -825,6 +825,55 @@ input {
   gap: 9px;
 }
 
+.year-section-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 12px;
+  margin-top: 8px;
+  border-radius: 10px;
+  background: var(--surface-tint);
+  border: 1px solid var(--border);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.year-section-header:first-child {
+  margin-top: 0;
+}
+
+.year-section-header--latest {
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), 0.16), rgba(var(--accent-2-rgb), 0.1));
+  border-color: rgba(var(--accent-rgb), 0.42);
+  color: var(--accent-bright);
+}
+
+.year-section-count {
+  font-size: 0.74rem;
+  font-weight: 600;
+  opacity: 0.82;
+}
+
+.badge-year {
+  display: inline-flex;
+  align-items: center;
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  background: var(--surface-tint-2, rgba(255, 255, 255, 0.08));
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+}
+
+.badge-year--latest {
+  background: rgba(var(--accent-rgb), 0.18);
+  border-color: rgba(var(--accent-rgb), 0.45);
+  color: var(--accent-bright);
+}
+
 .track-item {
   display: flex;
   align-items: center;

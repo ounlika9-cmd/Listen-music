@@ -159,6 +159,41 @@ function buildBaseYtDlpArgs() {
   return args;
 }
 
+function formatYtUploadDate(rawDate, fallbackYear) {
+  const s = String(rawDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
+  if (/^\d{8}$/.test(s)) return `${s.slice(0, 4)}-${s.slice(4, 6)}-${s.slice(6, 8)}`;
+  const yr = Number(fallbackYear);
+  if (Number.isInteger(yr) && yr >= 1950 && yr <= 2099) return `${yr}-01-01`;
+  return null;
+}
+
+export async function fetchYouTubePublishDate(videoId) {
+  if (!videoId) return null;
+  try {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 8000);
+    const res = await fetch(`https://www.youtube.com/watch?v=${encodeURIComponent(videoId)}`, {
+      signal: controller.signal,
+      headers: {
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+        'Accept-Language': 'en-US,en;q=0.9',
+      },
+    });
+    clearTimeout(timer);
+    if (!res.ok) return null;
+    const html = await res.text();
+    const m =
+      html.match(/itemprop="datePublished"\s+content="(\d{4}-\d{2}-\d{2})/) ||
+      html.match(/"publishDate":"(\d{4}-\d{2}-\d{2})/) ||
+      html.match(/"uploadDate":"(\d{4}-\d{2}-\d{2})/);
+    return m ? m[1] : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchVideoInfo(rawUrl) {
   const normalized = normalizeYouTubeUrl(rawUrl);
   if (!normalized) {
@@ -184,6 +219,8 @@ export async function fetchVideoInfo(rawUrl) {
   });
 
   const info = JSON.parse(stdout);
+  const releaseDate =
+    formatYtUploadDate(info.release_date || info.upload_date, info.release_year) || null;
   const formatted = {
     videoId: info.id || normalized.videoId,
     url: normalized.url,
@@ -192,6 +229,8 @@ export async function fetchVideoInfo(rawUrl) {
     duration: Math.round(Number(info.duration) || 0),
     thumbnail: info.thumbnail || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
     channel: info.channel || info.uploader || '',
+    releaseDate,
+    releaseYear: releaseDate ? Number(releaseDate.slice(0, 4)) : null,
   };
   writeTtlCache(videoInfoCache, normalized.videoId, formatted);
   return formatted;
@@ -278,6 +317,7 @@ export async function convertYouTubeToMp3({
   artist,
   duration = 0,
   thumbnail = '',
+  releaseDate: inputReleaseDate = null,
   bitrate = 64,
   onProgress = () => {},
   signal,
@@ -306,6 +346,7 @@ export async function convertYouTubeToMp3({
       artist: cleanArtist,
       duration: Math.round(Number(duration) || 0),
       thumbnail: thumbnail || `https://i.ytimg.com/vi/${normalized.videoId}/hqdefault.jpg`,
+      releaseDate: formatYtUploadDate(inputReleaseDate) || null,
     };
   } else {
     onProgress({ stage: 'fetching_info', percent: 5, message: 'Fetching video metadata...' });
@@ -428,6 +469,11 @@ export async function convertYouTubeToMp3({
 
     const coverSaved = await coverPromise;
     const coverFile = coverSaved ? `${trackId}.jpg` : null;
+    const resolvedReleaseDate =
+      formatYtUploadDate(info.releaseDate || inputReleaseDate) ||
+      (await fetchYouTubePublishDate(info.videoId)) ||
+      null;
+    const resolvedReleaseYear = resolvedReleaseDate ? Number(resolvedReleaseDate.slice(0, 4)) : null;
 
     const audioStat = await fs.stat(finalAudioPath);
     const measuredDuration = info.duration > 0 ? info.duration : await probeAudioDuration(finalAudioPath);
@@ -461,7 +507,9 @@ export async function convertYouTubeToMp3({
       id: trackId,
       title: finalTitle,
       artist: finalArtist,
-      album: 'YouTube MP3',
+      album: resolvedReleaseDate || 'YouTube MP3',
+      releaseDate: resolvedReleaseDate,
+      releaseYear: resolvedReleaseYear,
       duration: measuredDuration,
       bitrate: targetBitrate,
       sizeBytes: audioStat.size,

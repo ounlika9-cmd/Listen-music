@@ -24,9 +24,34 @@ async function withLock(fn) {
   return next;
 }
 
+function parseReleaseMeta(source = {}) {
+  const explicitDate = String(source.releaseDate || source.release_date || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(explicitDate)) {
+    return { releaseDate: explicitDate, releaseYear: Number(explicitDate.slice(0, 4)) };
+  }
+  const explicitYear = Number(source.releaseYear || source.release_year);
+  if (Number.isInteger(explicitYear) && explicitYear >= 1950 && explicitYear <= 2099) {
+    return { releaseDate: `${explicitYear}-01-01`, releaseYear: explicitYear };
+  }
+  const album = String(source.album || '').trim();
+  const fullDateMatch = album.match(/\b((?:19|20)\d{2}-\d{2}-\d{2})\b/);
+  if (fullDateMatch) {
+    return { releaseDate: fullDateMatch[1], releaseYear: Number(fullDateMatch[1].slice(0, 4)) };
+  }
+  const yearOnlyMatch = album.match(/^(?:19|20)\d{2}$/);
+  if (yearOnlyMatch) {
+    const yr = Number(yearOnlyMatch[0]);
+    return { releaseDate: `${yr}-01-01`, releaseYear: yr };
+  }
+  return { releaseDate: null, releaseYear: null };
+}
+
 function mapLocalTrack(track) {
+  const { releaseDate, releaseYear } = parseReleaseMeta(track);
   return {
     ...track,
+    releaseDate,
+    releaseYear,
     lyrics: track.lyrics || null,
     audioUrl: `/api/stream/${encodeURIComponent(track.id)}`,
     coverUrl: `/api/cover/${encodeURIComponent(track.id)}`,
@@ -34,11 +59,14 @@ function mapLocalTrack(track) {
 }
 
 function mapDbTrack(row) {
+  const { releaseDate, releaseYear } = parseReleaseMeta(row);
   return {
     id: row.id,
     title: row.title,
     artist: row.artist,
     album: row.album,
+    releaseDate,
+    releaseYear,
     duration: Number(row.duration) || 0,
     bitrate: Number(row.bitrate) || 0,
     sizeBytes: Number(row.size_bytes) || 0,
@@ -173,13 +201,19 @@ async function autoLinkTrackInSupabase(savedTrack) {
 }
 
 export async function addTrack(track) {
+  const parsedRelease = parseReleaseMeta(track);
+  const albumValue =
+    parsedRelease.releaseDate && (!track.album || /^youtube\s*mp3$/i.test(String(track.album).trim()))
+      ? parsedRelease.releaseDate
+      : track.album || parsedRelease.releaseDate || 'YouTube MP3';
+
   if (isSupabaseConfigured()) {
     const admin = getSupabaseAdminClient();
     const row = {
       id: track.id || crypto.randomUUID(),
       title: track.title,
       artist: track.artist || 'Unknown',
-      album: track.album || 'YouTube MP3',
+      album: albumValue,
       duration: Math.round(Number(track.duration) || 0),
       bitrate: Math.round(Number(track.bitrate) || 0),
       size_bytes: Number(track.sizeBytes) || 0,
@@ -204,7 +238,7 @@ export async function addTrack(track) {
 
   return withLock(async () => {
     const lib = await readLibrary();
-    const clean = { ...track };
+    const clean = { ...track, album: albumValue };
     delete clean.audioUrl;
     delete clean.coverUrl;
     lib.tracks = lib.tracks.map(({ audioUrl: _a, coverUrl: _c, ...rest }) => rest);
@@ -254,6 +288,12 @@ export async function updateTrack(id, patch) {
     if (typeof patch.artist === 'string' && patch.artist.trim()) {
       updates.artist = patch.artist.trim();
     }
+    const patchRelease = parseReleaseMeta(patch);
+    if (patchRelease.releaseDate) {
+      updates.album = patchRelease.releaseDate;
+    } else if (typeof patch.album === 'string' && patch.album.trim()) {
+      updates.album = patch.album.trim();
+    }
     if (typeof patch.favorite === 'boolean') {
       updates.favorite = patch.favorite;
     }
@@ -289,10 +329,16 @@ export async function updateTrack(id, patch) {
     if (index === -1) return null;
 
     const current = tracks[index];
+    const patchReleaseLocal = parseReleaseMeta(patch);
     const updated = {
       ...current,
       ...(typeof patch.title === 'string' && patch.title.trim() ? { title: patch.title.trim() } : {}),
       ...(typeof patch.artist === 'string' && patch.artist.trim() ? { artist: patch.artist.trim() } : {}),
+      ...(patchReleaseLocal.releaseDate
+        ? { album: patchReleaseLocal.releaseDate, releaseDate: patchReleaseLocal.releaseDate, releaseYear: patchReleaseLocal.releaseYear }
+        : typeof patch.album === 'string' && patch.album.trim()
+          ? { album: patch.album.trim() }
+          : {}),
       ...(typeof patch.favorite === 'boolean' ? { favorite: patch.favorite } : {}),
       ...(patch.lyrics !== undefined
         ? { lyrics: typeof patch.lyrics === 'string' && patch.lyrics.trim() ? patch.lyrics.trim() : null }

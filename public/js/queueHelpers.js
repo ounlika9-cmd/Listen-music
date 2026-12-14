@@ -294,3 +294,72 @@ export function reorderFilterItems(order, fromId, toId, insertAfter = false) {
   list.splice(targetIdx, 0, fromId);
   return list;
 }
+
+/**
+ * Extracts normalized `{ releaseDate, releaseYear }` from a track's explicit fields or `album`.
+ */
+export function getTrackReleaseMeta(track) {
+  const explicitDate = String(track?.releaseDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(explicitDate)) {
+    return { releaseDate: explicitDate, releaseYear: Number(explicitDate.slice(0, 4)) };
+  }
+  const explicitYear = Number(track?.releaseYear);
+  if (Number.isInteger(explicitYear) && explicitYear >= 1950 && explicitYear <= 2099) {
+    return { releaseDate: `${explicitYear}-01-01`, releaseYear: explicitYear };
+  }
+  const album = String(track?.album || '').trim();
+  const fullDateMatch = album.match(/\b((?:19|20)\d{2}-\d{2}-\d{2})\b/);
+  if (fullDateMatch) {
+    return { releaseDate: fullDateMatch[1], releaseYear: Number(fullDateMatch[1].slice(0, 4)) };
+  }
+  const yearOnlyMatch = album.match(/^(?:19|20)\d{2}$/);
+  if (yearOnlyMatch) {
+    const yr = Number(yearOnlyMatch[0]);
+    return { releaseDate: `${yr}-01-01`, releaseYear: yr };
+  }
+  return { releaseDate: '', releaseYear: 0 };
+}
+
+/**
+ * Sorts tracks newest release year first (e.g. 2026 -> 2025 -> 2024 -> ... -> unknown),
+ * and newest release date / createdAt first within each year.
+ * When `mixArtists` is true, interleaves artists WITHIN each year bucket so
+ * newly released years always remain strictly at the top.
+ */
+export function sortTracksByReleaseYear(tracks, { mixArtists = false } = {}) {
+  if (!Array.isArray(tracks) || tracks.length <= 1) {
+    return Array.isArray(tracks) ? [...tracks] : [];
+  }
+
+  const byYear = new Map();
+  for (const track of tracks) {
+    const { releaseYear, releaseDate } = getTrackReleaseMeta(track);
+    if (!byYear.has(releaseYear)) {
+      byYear.set(releaseYear, []);
+    }
+    byYear.get(releaseYear).push({ track, releaseDate });
+  }
+
+  const sortedYears = [...byYear.keys()].sort((a, b) => b - a);
+  const output = [];
+
+  for (const year of sortedYears) {
+    const bucket = byYear.get(year);
+    bucket.sort((a, b) => {
+      if (a.releaseDate !== b.releaseDate) {
+        return b.releaseDate.localeCompare(a.releaseDate);
+      }
+      const ca = String(a.track?.createdAt || '');
+      const cb = String(b.track?.createdAt || '');
+      return cb.localeCompare(ca);
+    });
+    const yearTracks = bucket.map((item) => item.track);
+    if (mixArtists && yearTracks.length > 2) {
+      output.push(...interleaveByArtist(yearTracks));
+    } else {
+      output.push(...yearTracks);
+    }
+  }
+
+  return output;
+}
