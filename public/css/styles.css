@@ -600,6 +600,22 @@ input {
   color: #090b10;
 }
 
+.chip.classic-artists-chip {
+  background: linear-gradient(135deg, rgba(217, 119, 6, 0.2), rgba(190, 24, 93, 0.16));
+  border-color: rgba(251, 191, 36, 0.45);
+  color: #fde68a;
+}
+
+.chip.classic-artists-chip.active {
+  background: linear-gradient(135deg, #d97706, #b45309);
+  border-color: transparent;
+  color: #fffbeb;
+}
+
+.artist-card--classic .artist-avatar-wrap {
+  box-shadow: 0 0 0 2px rgba(251, 191, 36, 0.45), 0 8px 20px rgba(0, 0, 0, 0.35);
+}
+
 .artist-empty-state {
   grid-column: 1 / -1;
   text-align: center;

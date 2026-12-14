@@ -432,8 +432,8 @@ function renderOfflineBanner() {
   const isFilteredView =
     (state.activeFilter !== 'all' &&
       state.activeFilter !== 'offline' &&
-      state.activeFilter !== 'artists') ||
-    (state.activeFilter !== 'artists' && Boolean(state.searchQuery.trim()));
+      !isArtistDirectoryFilter()) ||
+    (!isArtistDirectoryFilter() && Boolean(state.searchQuery.trim()));
   if (isFilteredView) {
     const viewTracks = getFilteredTracks();
     const viewMissing = viewTracks.filter((tr) => !state.offlineIds.has(tr.id));
@@ -623,8 +623,59 @@ const ARTIST_PORTRAITS = [
   { match: ['ខេមរៈ សិរីមន្ត', 'ខេមរះ', 'khemarak sereymun'], src: '/images/artists/khemarak-sereymun.jpg' },
   { match: ['ឆាយ វីរៈយុទ្ធ', 'ឆាយ វិរៈយុទ្ធ', 'chhay virakyuth'], src: '/images/artists/chhay-virakyuth.jpg' },
   { match: ['វី ឌីណែត', 'វីឌីណែត', 'vy dyneth'], src: '/images/artists/vy-dyneth.jpg' },
+  { match: ['ស៊ីន ស៊ីសាមុត', 'ស៊ិន ស៊ីសាមុត', 'ស៊ីនស៊ីសាមុត', 'sinn sisamouth', 'sin sisamouth'], src: '/images/artists/sinn-sisamouth.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
+
+const CLASSIC_ARTIST_PATTERNS = [
+  'ស៊ីន ស៊ីសាមុត',
+  'ស៊ិន ស៊ីសាមុត',
+  'ស៊ីនស៊ីសាមុត',
+  'sinn sisamouth',
+  'sin sisamouth',
+  'រស់ សេរីសុទ្ធា',
+  'រស់សេរីសុទ្ធា',
+  'ros sereysothea',
+  'ប៉ែន រ៉ន',
+  'ប៉ែនរ៉ន',
+  'pen ran',
+  'pan ron',
+  'ហួយ មាស',
+  'ហួយមាស',
+  'houy meas',
+  'សូ សាវឿន',
+  'សូសាវឿន',
+  'so savoeun',
+  'សុះ ម៉ាត់',
+  'sos math',
+  'អ៊ិន យ៉េង',
+  'in yeng',
+  'មាស សាម៉ន',
+  'meas samon',
+  'កែវ សារ៉ាត់',
+  'កែវសារ៉ាត់',
+  'keo sarath',
+  'ពៅ វណ្ណារី',
+  'pov vannary',
+  'ម៉ៅ សារ៉េត',
+  'mao sareth',
+  'អេង ណារី',
+  'eng nary',
+  'ឈួន ម៉ាឡៃ',
+  'chhoun malai',
+  'សម័យដើម',
+  'មរតកដើម',
+  'បទពីដើម',
+  'golden era',
+  'classic khmer',
+];
+
+function getArtistEra(playlist) {
+  const lower = String(playlist?.name || '').toLowerCase();
+  return CLASSIC_ARTIST_PATTERNS.some((m) => lower.includes(m.toLowerCase()))
+    ? 'classic'
+    : 'modern';
+}
 
 function getPlaylistPortraitUrl(playlist) {
   const lower = String(playlist?.name || '').toLowerCase();
@@ -641,26 +692,47 @@ function getPlaylistPortraitUrl(playlist) {
   return '/icons/icon-192.png';
 }
 
+function isArtistDirectoryFilter(filter = state.activeFilter) {
+  return filter === 'artists' || filter === 'artists-modern' || filter === 'artists-classic';
+}
+
 function isArtistPlaylistSelected() {
   return (
     state.activeFilter !== 'all' &&
     state.activeFilter !== 'favorites' &&
     state.activeFilter !== 'offline' &&
-    state.activeFilter !== 'artists'
+    !isArtistDirectoryFilter()
   );
 }
 
 function renderFilters() {
   els.filterStrip.innerHTML = '';
-  const inArtistsFlow = state.activeFilter === 'artists' || isArtistPlaylistSelected();
+  const modernCount = state.playlists.filter((p) => getArtistEra(p) === 'modern').length;
+  const classicCount = state.playlists.filter((p) => getArtistEra(p) === 'classic').length;
+  const selectedPl = isArtistPlaylistSelected()
+    ? state.playlists.find((p) => p.id === state.activeFilter)
+    : null;
+  const inModernFlow =
+    state.activeFilter === 'artists-modern' ||
+    state.activeFilter === 'artists' ||
+    (selectedPl && getArtistEra(selectedPl) === 'modern');
+  const inClassicFlow =
+    state.activeFilter === 'artists-classic' ||
+    (selectedPl && getArtistEra(selectedPl) === 'classic');
 
   const items = [
     { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' },
     {
-      id: 'artists',
-      label: `${t('filterArtists')} (${state.playlists.length})`,
+      id: 'artists-modern',
+      label: `${t('filterModernArtists')} (${modernCount})`,
       extraClass: 'artists-chip',
-      active: inArtistsFlow,
+      active: Boolean(inModernFlow),
+    },
+    {
+      id: 'artists-classic',
+      label: `${t('filterClassicArtists')} (${classicCount})`,
+      extraClass: 'classic-artists-chip',
+      active: Boolean(inClassicFlow),
     },
     { id: 'favorites', label: t('filterFavorites'), extraClass: '' },
     { id: 'offline', label: `${t('filterOffline')} (${state.offlineIds.size})`, extraClass: '' },
@@ -704,7 +776,7 @@ function renderFilters() {
   els.filterStrip.appendChild(addPlBtn);
 }
 
-function renderArtistDirectory() {
+function renderArtistDirectory(era = 'modern') {
   if (!els.artistGrid) return;
   els.artistGrid.innerHTML = '';
   els.artistGrid.classList.remove('hidden');
@@ -713,23 +785,23 @@ function renderArtistDirectory() {
   els.trackList.classList.add('hidden');
 
   const q = state.searchQuery.trim().toLowerCase();
-  const sorted = [...state.playlists]
+  const eraPlaylists = state.playlists.filter((pl) => getArtistEra(pl) === era);
+  const sorted = [...eraPlaylists]
     .sort((a, b) => (b.trackIds?.length || 0) - (a.trackIds?.length || 0))
     .filter((pl) => !q || String(pl.name || '').toLowerCase().includes(q));
 
   if (sorted.length === 0) {
-    if (state.playlists.length > 0) {
-      els.libraryEmpty.classList.add('hidden');
-      els.artistGrid.appendChild(
-        el('div', {
-          className: 'artist-empty-state',
-          textContent: t('artistsEmptySearch'),
-        })
-      );
-      return;
-    }
-    els.artistGrid.classList.add('hidden');
-    els.libraryEmpty.classList.remove('hidden');
+    els.libraryEmpty.classList.add('hidden');
+    els.artistGrid.appendChild(
+      el('div', {
+        className: 'artist-empty-state',
+        textContent: q
+          ? t('artistsEmptySearch')
+          : era === 'classic'
+            ? t('classicArtistsEmpty')
+            : t('artistsEmptySearch'),
+      })
+    );
     return;
   }
 
@@ -753,7 +825,7 @@ function renderArtistDirectory() {
       'button',
       {
         type: 'button',
-        className: 'artist-card',
+        className: `artist-card ${era === 'classic' ? 'artist-card--classic' : ''}`.trim(),
         onClick: () => {
           state.activeFilter = pl.id;
           state.searchQuery = '';
@@ -790,12 +862,13 @@ function renderSelectedArtistHeader(tracks) {
   els.artistHeader.innerHTML = '';
   els.artistHeader.classList.remove('hidden');
 
+  const era = getArtistEra(pl);
   const backBtn = el('button', {
     type: 'button',
     className: 'artist-back-btn',
-    textContent: t('artistsBackBtn'),
+    textContent: era === 'classic' ? t('classicArtistsBackBtn') : t('artistsBackBtn'),
     onClick: () => {
-      state.activeFilter = 'artists';
+      state.activeFilter = era === 'classic' ? 'artists-classic' : 'artists-modern';
       renderFilters();
       renderOfflineBanner();
       renderTracks();
@@ -853,8 +926,8 @@ async function handleCreatePlaylist() {
 }
 
 function renderTracks() {
-  if (state.activeFilter === 'artists') {
-    renderArtistDirectory();
+  if (isArtistDirectoryFilter()) {
+    renderArtistDirectory(state.activeFilter === 'artists-classic' ? 'classic' : 'modern');
     return;
   }
 
@@ -2132,8 +2205,8 @@ function bindEvents() {
     const isFilteredView =
       (state.activeFilter !== 'all' &&
         state.activeFilter !== 'offline' &&
-        state.activeFilter !== 'artists') ||
-      (state.activeFilter !== 'artists' && Boolean(state.searchQuery.trim()));
+        !isArtistDirectoryFilter()) ||
+      (!isArtistDirectoryFilter() && Boolean(state.searchQuery.trim()));
     syncAllTracksOffline(isFilteredView ? getFilteredTracks() : state.tracks);
   });
 
@@ -2336,14 +2409,14 @@ function bindEvents() {
 
   player.addEventListener('trackchange', () => {
     updateNowPlayingUI();
-    if (state.activeFilter !== 'artists') {
+    if (!isArtistDirectoryFilter()) {
       renderTracks();
     }
     scheduleAutoAiLyrics();
   });
   player.addEventListener('statechange', () => {
     updatePlayIcons();
-    if (state.activeFilter !== 'artists') {
+    if (!isArtistDirectoryFilter()) {
       renderTracks();
     }
   });
