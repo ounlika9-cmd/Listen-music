@@ -796,3 +796,27 @@ test('STFT Spectral Karaoke AudioWorklet suppresses off-center vocals, preserves
   const stereo = run(inL, inR, { vocalCut: 0.95, deepCut: 0 });
   assert.ok(rmsDb(stereo.outL, 44100) - rmsDb(stereo.outR, 44100) > 5, 'Output must remain true stereo');
 });
+
+test('App color themes provide 5 validated palettes with bilingual labels', async () => {
+  const { APP_THEMES, DEFAULT_THEME_ID, getThemeById, normalizeThemeId } = await import(
+    '../public/js/themes.js'
+  );
+  const { TRANSLATIONS } = await import('../public/js/i18n.js');
+
+  assert.equal(APP_THEMES.length, 5);
+  assert.equal(normalizeThemeId('OCEAN'), 'ocean');
+  assert.equal(normalizeThemeId('unknown-theme'), DEFAULT_THEME_ID);
+  assert.equal(normalizeThemeId(null), DEFAULT_THEME_ID);
+  assert.equal(getThemeById('daylight').mode, 'light');
+
+  const ids = new Set();
+  for (const theme of APP_THEMES) {
+    assert.ok(!ids.has(theme.id), `Duplicate theme id: ${theme.id}`);
+    ids.add(theme.id);
+    assert.match(theme.themeColor, /^#[0-9a-f]{6}$/i);
+    assert.ok(TRANSLATIONS.km[theme.nameKey], `Missing Khmer name for ${theme.id}`);
+    assert.ok(TRANSLATIONS.en[theme.nameKey], `Missing English name for ${theme.id}`);
+    assert.ok(TRANSLATIONS.km[theme.descKey], `Missing Khmer desc for ${theme.id}`);
+    assert.ok(TRANSLATIONS.en[theme.descKey], `Missing English desc for ${theme.id}`);
+  }
+});

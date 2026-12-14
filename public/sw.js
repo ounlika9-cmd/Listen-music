@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sorasound-shell-v30';
+const CACHE_NAME = 'sorasound-shell-v31';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -9,6 +9,7 @@ const APP_SHELL = [
   '/js/karaokeWorklet.js',
   '/js/offlineStore.js',
   '/js/queueHelpers.js',
+  '/js/themes.js',
   '/manifest.webmanifest',
   '/icons/icon.svg',
   '/icons/icon-192.png',

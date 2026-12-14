@@ -24,6 +24,24 @@
       rel="stylesheet"
     />
     <link rel="stylesheet" href="/css/styles.css" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('sorasound_theme') || 'amber';
+          var map = {
+            amber: '#090B10',
+            ocean: '#060D18',
+            rose: '#120812',
+            emerald: '#06110D',
+            daylight: '#F4F6FB',
+          };
+          var id = map[saved] ? saved : 'amber';
+          document.documentElement.dataset.theme = id;
+          var meta = document.querySelector('meta[name="theme-color"]');
+          if (meta) meta.setAttribute('content', map[id]);
+        } catch (e) {}
+      })();
+    </script>
   </head>
   <body>
     <div class="ambient-bg" aria-hidden="true">
@@ -48,6 +66,16 @@
             <span class="pulse-dot"></span>
             <span id="bg-ready-text">បិទអេក្រង់នៅលឺ</span>
           </span>
+          <button
+            type="button"
+            class="theme-toggle"
+            id="theme-toggle"
+            aria-label="Choose App Theme"
+            title="ជ្រើសរើសពណ៌កម្មវិធី"
+          >
+            <span class="theme-dot-swatch" aria-hidden="true"></span>
+            <span class="theme-btn-text" id="theme-btn-text">ពណ៌</span>
+          </button>
           <button type="button" class="lang-toggle" id="lang-toggle" aria-label="Switch Language">
             KM / EN
           </button>

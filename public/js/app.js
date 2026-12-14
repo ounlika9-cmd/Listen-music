@@ -15,6 +15,12 @@ import {
   propagateRepeatedLyricEdits,
   replaceLyricPhrasePreserveTimestamps,
 } from './queueHelpers.js';
+import {
+  APP_THEMES,
+  THEME_STORAGE_KEY,
+  getThemeById,
+  normalizeThemeId,
+} from './themes.js';
 
 const i18n = createI18n(localStorage.getItem('sorasound_lang') || 'km');
 const player = new BackgroundAudioEngine();
@@ -29,6 +35,7 @@ const state = {
   syncProgressDone: 0,
   syncProgressTotal: 0,
   mixArtists: localStorage.getItem('sorasound_mix_artists') !== 'false',
+  theme: normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY)),
   showLyrics: localStorage.getItem('sorasound_show_lyrics') !== 'false',
   autoAiLyrics: localStorage.getItem('sorasound_auto_ai_lyrics') !== 'false',
   aiLyricsTrackId: null,
@@ -49,6 +56,8 @@ const state = {
 };
 
 const els = {
+  themeToggle: document.getElementById('theme-toggle'),
+  themeBtnText: document.getElementById('theme-btn-text'),
   langToggle: document.getElementById('lang-toggle'),
   appTitle: document.getElementById('app-title'),
   appSubtitle: document.getElementById('app-subtitle'),
@@ -312,8 +321,90 @@ function promptPasscodeUnlock() {
   });
 }
 
+function applyTheme(themeId, { persist = true, notify = false } = {}) {
+  const theme = getThemeById(themeId);
+  state.theme = theme.id;
+  document.documentElement.dataset.theme = theme.id;
+  const meta = document.querySelector('meta[name="theme-color"]');
+  if (meta) {
+    meta.setAttribute('content', theme.themeColor);
+  }
+  if (persist) {
+    try {
+      localStorage.setItem(THEME_STORAGE_KEY, theme.id);
+    } catch {
+      // Ignore storage quota errors
+    }
+  }
+  if (notify) {
+    showToast(`${t('themeChangedToast')} ${t(theme.nameKey)}`);
+  }
+  return theme;
+}
+
+function openThemePickerModal() {
+  const hint = el('p', { className: 'theme-picker-hint', textContent: t('themeModalHint') });
+  const grid = el('div', { className: 'theme-picker-grid' });
+
+  const renderOptions = () => {
+    grid.innerHTML = '';
+    for (const theme of APP_THEMES) {
+      const isActive = state.theme === theme.id;
+      const preview = el(
+        'div',
+        {
+          className: 'theme-preview-card',
+          style: `background:${theme.bg};`,
+        },
+        [
+          el('span', {
+            className: 'theme-preview-bar',
+            style: `background:linear-gradient(90deg, ${theme.accent}, ${theme.accent2});`,
+          }),
+          el('div', { className: 'theme-preview-dots' }, [
+            el('span', { className: 'theme-preview-dot', style: `background:${theme.surface};` }),
+            el('span', { className: 'theme-preview-dot', style: `background:${theme.accent};` }),
+            el('span', { className: 'theme-preview-dot', style: `background:${theme.secondary};` }),
+          ]),
+        ]
+      );
+
+      const option = el(
+        'button',
+        {
+          type: 'button',
+          className: `theme-option ${isActive ? 'active' : ''}`.trim(),
+          'aria-pressed': String(isActive),
+          onClick: () => {
+            applyTheme(theme.id, { persist: true, notify: true });
+            renderOptions();
+          },
+        },
+        [
+          preview,
+          el('div', { className: 'theme-option-meta' }, [
+            el('strong', { textContent: t(theme.nameKey) }),
+            el('span', { textContent: t(theme.descKey) }),
+          ]),
+          el('span', { className: 'theme-option-check', textContent: isActive ? '✓' : '' }),
+        ]
+      );
+      grid.appendChild(option);
+    }
+  };
+
+  renderOptions();
+  openModal(t('themeModalTitle'), [hint, grid]);
+}
+
 function applyLanguage() {
   document.documentElement.lang = i18n.lang;
+  if (els.themeBtnText) {
+    els.themeBtnText.textContent = t('themeBtnLabel');
+  }
+  if (els.themeToggle) {
+    els.themeToggle.title = t('themeModalTitle');
+  }
   els.langToggle.textContent = i18n.lang === 'km' ? 'KM / EN' : 'EN / KM';
   els.appTitle.textContent = t('appTitle');
   els.appSubtitle.textContent = t('appSubtitle');
@@ -2159,6 +2250,10 @@ function closeNowPlayingSheet() {
 
 /* EVENT WIRING */
 function bindEvents() {
+  if (els.themeToggle) {
+    els.themeToggle.addEventListener('click', openThemePickerModal);
+  }
+
   els.langToggle.addEventListener('click', () => {
     i18n.setLang(i18n.lang === 'km' ? 'en' : 'km');
     applyLanguage();
@@ -2363,6 +2458,7 @@ function bindEvents() {
 }
 
 async function init() {
+  applyTheme(state.theme, { persist: false });
   bindEvents();
   requestPersistentStorage();
   const cached = loadLibraryCache();
