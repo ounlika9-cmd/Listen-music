@@ -147,6 +147,17 @@ const els = {
   speedLabel: document.getElementById('speed-label'),
   speedChips: document.querySelectorAll('.speed-pills .chip'),
   karaokeBtn: document.getElementById('karaoke-btn'),
+  karaokePanel: document.getElementById('karaoke-panel'),
+  karaokePanelTitle: document.getElementById('karaoke-panel-title'),
+  karaokeEngineBadge: document.getElementById('karaoke-engine-badge'),
+  karaokeBassBtn: document.getElementById('karaoke-bass-btn'),
+  karaokeModeBtns: document.querySelectorAll('[data-karaoke-mode]'),
+  karaokeModeDeep: document.getElementById('karaoke-mode-deep'),
+  karaokeModeBalanced: document.getElementById('karaoke-mode-balanced'),
+  karaokeModeGuide: document.getElementById('karaoke-mode-guide'),
+  karaokeCutLabel: document.getElementById('karaoke-cut-label'),
+  karaokeCutSlider: document.getElementById('karaoke-cut-slider'),
+  karaokeCutValue: document.getElementById('karaoke-cut-value'),
   lyricsToggleBtn: document.getElementById('lyrics-toggle-btn'),
   lyricsPanel: document.getElementById('lyrics-panel'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
@@ -348,6 +359,12 @@ function applyLanguage() {
   if (els.karaokeBtn) {
     els.karaokeBtn.textContent = t('karaokeBtn');
   }
+  if (els.karaokePanelTitle) els.karaokePanelTitle.textContent = t('karaokePanelTitle');
+  if (els.karaokeModeDeep) els.karaokeModeDeep.textContent = t('karaokeModeDeep');
+  if (els.karaokeModeBalanced) els.karaokeModeBalanced.textContent = t('karaokeModeBalanced');
+  if (els.karaokeModeGuide) els.karaokeModeGuide.textContent = t('karaokeModeGuide');
+  if (els.karaokeBassBtn) els.karaokeBassBtn.textContent = t('karaokeBassBtn');
+  if (els.karaokeCutLabel) els.karaokeCutLabel.textContent = t('karaokeCutLabel');
   updateLyricsVisibilityUI();
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
@@ -2050,6 +2067,18 @@ function updateTransportSettingsUI() {
     chip.classList.toggle('active', Number(chip.dataset.rate) === player.playbackRate);
   }
   els.karaokeBtn?.classList.toggle('active', player.karaokeEnabled);
+  els.karaokePanel?.classList.toggle('hidden', !player.karaokeEnabled);
+  if (els.karaokeEngineBadge) {
+    els.karaokeEngineBadge.textContent =
+      player.karaokeEngineType === 'fallback' ? '3-Band DSP' : 'STFT Pro';
+  }
+  for (const btn of els.karaokeModeBtns || []) {
+    btn.classList.toggle('active', btn.dataset.karaokeMode === player.karaokeMode);
+  }
+  els.karaokeBassBtn?.classList.toggle('active', player.karaokeBassBoost);
+  const pctCut = Math.round((player.karaokeVocalCut ?? 0.96) * 100);
+  if (els.karaokeCutSlider) els.karaokeCutSlider.value = String(pctCut);
+  if (els.karaokeCutValue) els.karaokeCutValue.textContent = `${pctCut}%`;
 
   const sleepText = player.getSleepRemainingText();
   els.sleepBadge.classList.toggle('hidden', !sleepText);
@@ -2254,6 +2283,22 @@ function bindEvents() {
     }
   });
 
+  for (const btn of els.karaokeModeBtns || []) {
+    btn.addEventListener('click', () => {
+      player.setKaraokeMode(btn.dataset.karaokeMode);
+    });
+  }
+
+  els.karaokeCutSlider?.addEventListener('input', (e) => {
+    const pct = Number(e.target.value);
+    if (els.karaokeCutValue) els.karaokeCutValue.textContent = `${pct}%`;
+    player.setKaraokeVocalCut(pct / 100);
+  });
+
+  els.karaokeBassBtn?.addEventListener('click', () => {
+    player.toggleKaraokeBassBoost();
+  });
+
   els.seekSlider.addEventListener('input', () => {
     state.isSeeking = true;
     els.timeCurrent.textContent = formatDuration(Number(els.seekSlider.value));
@@ -2325,6 +2370,7 @@ async function init() {
     state.playlists = cached.playlists;
   }
   applyLanguage();
+  updateTransportSettingsUI();
   await refreshLibrary();
   await refreshHealth();
 

@@ -5,6 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import test from 'node:test';
 import { promisify } from 'node:util';
+import vm from 'node:vm';
 import express from 'express';
 
 // Force local storage isolation during automated tests even when .env has Supabase configured
@@ -705,4 +706,93 @@ test('Gemini AI lyrics transcribes audio directly to synced LRC and saves to tra
   assert.equal(receivedAudioBytes, mp3Bytes.length);
   assert.equal(aiData.track.lyrics.includes('[00:00.50] សួស្តីស្តាប់តន្ត្រី'), true);
   assert.equal(aiData.track.lyrics.includes('Out of range hallucination'), false);
+});
+
+test('STFT Spectral Karaoke AudioWorklet suppresses off-center vocals, preserves 80 Hz bass, and keeps true stereo', async () => {
+  const workletPath = path.resolve('public', 'js', 'karaokeWorklet.js');
+  const code = await fs.readFile(workletPath, 'utf8');
+  let ProcessorClass = null;
+  vm.runInNewContext(code, {
+    AudioWorkletProcessor: class {
+      constructor() {
+        this.port = { onmessage: null, postMessage() {} };
+      }
+    },
+    sampleRate: 44100,
+    Float32Array,
+    Uint16Array,
+    Uint8Array,
+    Math,
+    registerProcessor(_name, cls) {
+      ProcessorClass = cls;
+    },
+  });
+  assert.ok(ProcessorClass, 'KaraokeSpectralProcessor should register');
+
+  const run = (inL, inR, params) => {
+    const proc = new ProcessorClass();
+    const outL = new Float32Array(inL.length);
+    const outR = new Float32Array(inR.length);
+    const p = {
+      vocalCut: new Float32Array([params.vocalCut]),
+      deepCut: new Float32Array([params.deepCut]),
+      stereoWidth: new Float32Array([params.stereoWidth ?? 1.15]),
+    };
+    for (let i = 0; i < inL.length; i += 128) {
+      const len = Math.min(128, inL.length - i);
+      proc.process(
+        [[inL.subarray(i, i + len), inR.subarray(i, i + len)]],
+        [[outL.subarray(i, i + len), outR.subarray(i, i + len)]],
+        p
+      );
+    }
+    return { outL, outR };
+  };
+  const rmsDb = (arr, start = 22050) => {
+    let s = 0;
+    for (let i = start; i < arr.length; i += 1) s += arr[i] * arr[i];
+    return 10 * Math.log10(s / (arr.length - start) + 1e-15);
+  };
+
+  const sr = 44100;
+  const N = sr * 2;
+  const inL = new Float32Array(N);
+  const inR = new Float32Array(N);
+
+  // 1) Unity bypass check
+  for (let i = 0; i < N; i += 1) {
+    inL[i] = 0.5 * Math.sin((2 * Math.PI * 440 * i) / sr);
+    inR[i] = 0.5 * Math.sin((2 * Math.PI * 660 * i) / sr);
+  }
+  const bypass = run(inL, inR, { vocalCut: 0, deepCut: 0, stereoWidth: 1 });
+  assert.ok(Math.abs(rmsDb(bypass.outL) - rmsDb(inL)) < 0.05, 'Bypass should preserve unity gain');
+
+  // 2) Off-center (-0.6 dB) 1 kHz vocal deep suppression (> 30 dB)
+  for (let i = 0; i < N; i += 1) {
+    const v = 0.5 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    inL[i] = v * 0.933;
+    inR[i] = v;
+  }
+  const deep = run(inL, inR, { vocalCut: 1.0, deepCut: 1 });
+  const vocalReductionDb = rmsDb(inR, 44100) - rmsDb(deep.outR, 44100);
+  assert.ok(vocalReductionDb > 30, `Expected >30 dB off-center vocal cut, got ${vocalReductionDb.toFixed(1)} dB`);
+
+  // 3) 80 Hz bass preserved (< 0.1 dB loss)
+  for (let i = 0; i < N; i += 1) {
+    const b = 0.5 * Math.sin((2 * Math.PI * 80 * i) / sr);
+    inL[i] = b;
+    inR[i] = b;
+  }
+  const bassOut = run(inL, inR, { vocalCut: 1.0, deepCut: 1 });
+  assert.ok(Math.abs(rmsDb(bassOut.outL) - rmsDb(inL)) < 0.1, '80 Hz bass must stay intact');
+
+  // 4) True stereo separation preserved (left-panned guitar louder in L than R)
+  for (let i = 0; i < N; i += 1) {
+    const vocal = 0.4 * Math.sin((2 * Math.PI * 900 * i) / sr);
+    const guitarL = 0.3 * Math.sin((2 * Math.PI * 1350 * i) / sr);
+    inL[i] = vocal + guitarL;
+    inR[i] = vocal;
+  }
+  const stereo = run(inL, inR, { vocalCut: 0.95, deepCut: 0 });
+  assert.ok(rmsDb(stereo.outL, 44100) - rmsDb(stereo.outR, 44100) > 5, 'Output must remain true stereo');
 });

@@ -392,6 +392,32 @@
           </div>
         </div>
 
+        <div class="karaoke-panel hidden" id="karaoke-panel">
+          <div class="karaoke-panel-header">
+            <div class="karaoke-panel-title-wrap">
+              <strong id="karaoke-panel-title">🎤 ស្ទូឌីយោ ខារ៉ាអូខេ</strong>
+              <span class="karaoke-engine-badge" id="karaoke-engine-badge">STFT Pro</span>
+            </div>
+            <button type="button" class="chip small active" id="karaoke-bass-btn">🔊 បាស +</button>
+          </div>
+          <div class="karaoke-modes">
+            <button type="button" class="chip small active" data-karaoke-mode="deep" id="karaoke-mode-deep">
+              🔥 បិទខ្លាំង
+            </button>
+            <button type="button" class="chip small" data-karaoke-mode="balanced" id="karaoke-mode-balanced">
+              🎯 ស្អាត
+            </button>
+            <button type="button" class="chip small" data-karaoke-mode="guide" id="karaoke-mode-guide">
+              🎙️ នាំច្រៀង
+            </button>
+          </div>
+          <div class="karaoke-slider-row">
+            <span id="karaoke-cut-label">កម្រិតបិទសំឡេងច្រៀង</span>
+            <input type="range" id="karaoke-cut-slider" min="0" max="100" value="96" step="1" />
+            <strong id="karaoke-cut-value">96%</strong>
+          </div>
+        </div>
+
         <div class="lyrics-panel" id="lyrics-panel">
           <div class="lyrics-header">
             <h3 id="lyrics-panel-title">ទំនុកច្រៀង (AI Lyrics)</h3>
