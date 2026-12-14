@@ -623,6 +623,7 @@ const ARTIST_PORTRAITS = [
   { match: ['ខេមរៈ សិរីមន្ត', 'ខេមរះ', 'khemarak sereymun'], src: '/images/artists/khemarak-sereymun.jpg' },
   { match: ['ឆាយ វីរៈយុទ្ធ', 'ឆាយ វិរៈយុទ្ធ', 'chhay virakyuth'], src: '/images/artists/chhay-virakyuth.jpg' },
   { match: ['វី ឌីណែត', 'វីឌីណែត', 'vy dyneth'], src: '/images/artists/vy-dyneth.jpg' },
+  { match: ['តន់ ចន្ទសីម៉ា', 'តន់ចន្ទសីម៉ា', 'ton chanseyma'], src: '/images/artists/ton-chanseyma.jpg' },
   { match: ['ស៊ីន ស៊ីសាមុត', 'ស៊ិន ស៊ីសាមុត', 'ស៊ីនស៊ីសាមុត', 'sinn sisamouth', 'sin sisamouth'], src: '/images/artists/sinn-sisamouth.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
