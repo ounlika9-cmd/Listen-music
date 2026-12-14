@@ -170,6 +170,36 @@ function formatYtUploadDate(rawDate, fallbackYear) {
 
 export async function fetchYouTubePublishDate(videoId) {
   if (!videoId) return null;
+  // Fast lightweight Innertube JSON player microformat lookup
+  try {
+    const c1 = new AbortController();
+    const t1 = setTimeout(() => c1.abort(), 7000);
+    const r1 = await fetch('https://www.youtube.com/youtubei/v1/player?prettyPrint=false', {
+      method: 'POST',
+      signal: c1.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        'User-Agent':
+          'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36',
+      },
+      body: JSON.stringify({
+        videoId,
+        context: { client: { clientName: 'WEB', clientVersion: '2.20260101.00.00' } },
+      }),
+    });
+    clearTimeout(t1);
+    if (r1.ok) {
+      const j = await r1.json();
+      const raw =
+        j?.microformat?.playerMicroformatRenderer?.publishDate ||
+        j?.microformat?.playerMicroformatRenderer?.uploadDate ||
+        '';
+      const dm = String(raw).match(/^(\d{4}-\d{2}-\d{2})/);
+      if (dm) return dm[1];
+    }
+  } catch {}
+
+  // Fallback: watch-page HTML meta tag
   try {
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 8000);
