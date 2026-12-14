@@ -46,8 +46,8 @@ const state = {
   activeLyricIndex: -1,
   activeFilter: 'all',
   searchQuery: '',
-  artistDirectoryScroll: { modern: 0, classic: 0 },
-  lastVisitedArtistId: { modern: null, classic: null },
+  artistDirectoryScroll: { modern: 0, classic: 0, special: 0 },
+  lastVisitedArtistId: { modern: null, classic: null, special: null },
   pendingArtistRestoreEra: null,
   health: null,
   deferredInstallPrompt: null,
@@ -682,7 +682,24 @@ const ARTIST_PORTRAITS = [
   { match: ['សុង សេងហន', 'សុង សេងហ៊ន', 'សុងសេងហន', 'សុងសេងហ៊ន', 'song senghorn', 'song seng horn', 'song senghon'], src: '/images/artists/song-senghorn.jpg' },
   { match: ['ណូយ វ៉ាន់ណេត', 'ណយ វ៉ាន់ណេត', 'ណូយវ៉ាន់ណេត', 'noy vanneth', 'noy vaneth'], src: '/images/artists/noy-vanneth.jpg' },
   { match: ['ម៉េង កែវពេជ្ជតា', 'ម៉េងកែវពេជ្ជតា', 'មេង កែវពេជ្ជតា', 'ម៉េង កែវពេជ្រចិន្តា', 'meng keopichenda', 'meng keo pichenda', 'meng keopichda'], src: '/images/artists/meng-keopichenda.jpg' },
+  { match: ['កម្រងបទចូលឆ្នាំ', 'បទចូលឆ្នាំ', 'ចូលឆ្នាំ', 'khmer new year'], src: '/images/artists/khmer-new-year.jpg' },
+  { match: ['បទញ៉ាក់', 'ញ៉ាក់', 'khmer dance', 'dance hits'], src: '/images/artists/khmer-dance.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
+];
+
+const SPECIAL_PLAYLIST_PATTERNS = [
+  'កម្រងបទចូលឆ្នាំ',
+  'បទចូលឆ្នាំ',
+  'ចូលឆ្នាំ',
+  'khmer new year',
+  'បទញ៉ាក់',
+  'ញ៉ាក់',
+  'khmer dance',
+  'dance hits',
+  'បទបរទេស',
+  'បរទេស',
+  'international',
+  'english hits',
 ];
 
 const CLASSIC_ARTIST_PATTERNS = [
@@ -748,6 +765,9 @@ const CLASSIC_ARTIST_PATTERNS = [
 
 function getArtistEra(playlist) {
   const lower = String(playlist?.name || '').toLowerCase();
+  if (SPECIAL_PLAYLIST_PATTERNS.some((m) => lower.includes(m.toLowerCase()))) {
+    return 'special';
+  }
   return CLASSIC_ARTIST_PATTERNS.some((m) => lower.includes(m.toLowerCase()))
     ? 'classic'
     : 'modern';
@@ -769,7 +789,12 @@ function getPlaylistPortraitUrl(playlist) {
 }
 
 function isArtistDirectoryFilter(filter = state.activeFilter) {
-  return filter === 'artists' || filter === 'artists-modern' || filter === 'artists-classic';
+  return (
+    filter === 'artists' ||
+    filter === 'artists-modern' ||
+    filter === 'artists-classic' ||
+    filter === 'playlists-special'
+  );
 }
 
 function isArtistPlaylistSelected() {
@@ -784,11 +809,15 @@ function isArtistPlaylistSelected() {
 
 function renderFilters() {
   els.filterStrip.innerHTML = '';
+  const specialCount = state.playlists.filter((p) => getArtistEra(p) === 'special').length;
   const modernCount = state.playlists.filter((p) => getArtistEra(p) === 'modern').length;
   const classicCount = state.playlists.filter((p) => getArtistEra(p) === 'classic').length;
   const selectedPl = isArtistPlaylistSelected()
     ? state.playlists.find((p) => p.id === state.activeFilter)
     : null;
+  const inSpecialFlow =
+    state.activeFilter === 'playlists-special' ||
+    (selectedPl && getArtistEra(selectedPl) === 'special');
   const inModernFlow =
     state.activeFilter === 'artists-modern' ||
     state.activeFilter === 'artists' ||
@@ -800,6 +829,12 @@ function renderFilters() {
   const items = [
     { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' },
     { id: 'popular', label: t('filterPopular'), extraClass: 'popular-chip' },
+    {
+      id: 'playlists-special',
+      label: `${t('filterSpecialPlaylists')} (${specialCount})`,
+      extraClass: 'special-playlists-chip',
+      active: Boolean(inSpecialFlow),
+    },
     {
       id: 'artists-modern',
       label: `${t('filterModernArtists')} (${modernCount})`,
@@ -825,10 +860,17 @@ function renderFilters() {
       onClick: () => {
         if (
           isArtistPlaylistSelected() &&
-          ((item.id === 'artists-modern' && inModernFlow) ||
+          ((item.id === 'playlists-special' && inSpecialFlow) ||
+            (item.id === 'artists-modern' && inModernFlow) ||
             (item.id === 'artists-classic' && inClassicFlow))
         ) {
-          returnToArtistDirectory(item.id === 'artists-classic' ? 'classic' : 'modern');
+          returnToArtistDirectory(
+            item.id === 'playlists-special'
+              ? 'special'
+              : item.id === 'artists-classic'
+                ? 'classic'
+                : 'modern'
+          );
           return;
         }
         state.activeFilter = item.id;
@@ -855,9 +897,14 @@ function renderFilters() {
 }
 
 function returnToArtistDirectory(era = 'modern') {
-  const safeEra = era === 'classic' ? 'classic' : 'modern';
+  const safeEra = era === 'special' ? 'special' : era === 'classic' ? 'classic' : 'modern';
   state.pendingArtistRestoreEra = safeEra;
-  state.activeFilter = safeEra === 'classic' ? 'artists-classic' : 'artists-modern';
+  state.activeFilter =
+    safeEra === 'special'
+      ? 'playlists-special'
+      : safeEra === 'classic'
+        ? 'artists-classic'
+        : 'artists-modern';
   renderFilters();
   renderOfflineBanner();
   renderTracks();
@@ -912,7 +959,13 @@ function renderArtistDirectory(era = 'modern') {
       'button',
       {
         type: 'button',
-        className: `artist-card ${era === 'classic' ? 'artist-card--classic' : ''}`.trim(),
+        className: `artist-card ${
+          era === 'special'
+            ? 'artist-card--special'
+            : era === 'classic'
+              ? 'artist-card--classic'
+              : ''
+        }`.trim(),
         'data-artist-id': pl.id,
         onClick: () => {
           state.artistDirectoryScroll[era] =
@@ -987,7 +1040,12 @@ function renderSelectedArtistHeader(tracks) {
   const backBtn = el('button', {
     type: 'button',
     className: 'artist-back-btn',
-    textContent: era === 'classic' ? t('classicArtistsBackBtn') : t('artistsBackBtn'),
+    textContent:
+      era === 'special'
+        ? t('specialPlaylistsBackBtn')
+        : era === 'classic'
+          ? t('classicArtistsBackBtn')
+          : t('artistsBackBtn'),
     onClick: () => {
       returnToArtistDirectory(era);
     },
@@ -1182,7 +1240,13 @@ function renderTracks() {
       els.popularShelf.classList.add('hidden');
       els.popularShelf.innerHTML = '';
     }
-    renderArtistDirectory(state.activeFilter === 'artists-classic' ? 'classic' : 'modern');
+    renderArtistDirectory(
+      state.activeFilter === 'playlists-special'
+        ? 'special'
+        : state.activeFilter === 'artists-classic'
+          ? 'classic'
+          : 'modern'
+    );
     return;
   }
 
