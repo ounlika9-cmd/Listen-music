@@ -928,8 +928,8 @@ test('normalizeFilterOrder & reorderFilterItems preserve defaults and move filte
   assert.equal(movedAfter.length, defaults.length);
 });
 
-test('Auto-playlist router links Khmer New Year track into both New Year & Artist playlists without duplicating track', async () => {
-  const { isKhmerNewYearTrack, findAutoTargetPlaylistIds } = await import('../server/autoPlaylistRouter.js');
+test('Auto-playlist router links Khmer New Year & Dance tracks into special + Artist playlists without duplicating track', async () => {
+  const { isKhmerNewYearTrack, isKhmerDanceTrack, findAutoTargetPlaylistIds } = await import('../server/autoPlaylistRouter.js');
   const { addTrack, createPlaylist, deletePlaylist, deleteTrack, readLibrary } = await import('../server/libraryStore.js');
 
   assert.equal(isKhmerNewYearTrack({ title: 'រាំវង់ឆ្នាំថ្មីកម្ពុជា', artist: 'ខេម' }), true);
@@ -937,9 +937,15 @@ test('Auto-playlist router links Khmer New Year track into both New Year & Artis
   assert.equal(isKhmerNewYearTrack({ title: 'កន្ទ្រឹមហុយដី', artist: 'ចឺម' }), true);
   assert.equal(isKhmerNewYearTrack({ title: 'បងយំព្រោះអាណិតអូន', artist: 'ខេម' }), false);
 
+  assert.equal(isKhmerDanceTrack({ title: 'បទញ៉ាក់កន្ត្រាក់អារម្មណ៍', artist: 'រ៉ាប៊ី' }), true);
+  assert.equal(isKhmerDanceTrack({ title: 'J+O (Remix)', artist: 'វណ្ណដា' }), true);
+  assert.equal(isKhmerDanceTrack({ title: 'បាសបុកបឹមបឹម', artist: 'នី រតនា' }), true);
+  assert.equal(isKhmerDanceTrack({ title: 'បងយំព្រោះអាណិតអូន', artist: 'ខេម' }), false);
+
   // Guard against ខេម vs ខេមរៈ សិរីមន្ត collision
   const mockPls = [
     { id: 'pl-ny', name: 'កម្រងបទចូលឆ្នាំ' },
+    { id: 'pl-dance', name: 'បទញ៉ាក់' },
     { id: 'pl-khem', name: 'ខេម' },
     { id: 'pl-ksm', name: 'ខេមរៈ សិរីមន្ត' },
   ];
@@ -947,11 +953,15 @@ test('Auto-playlist router links Khmer New Year track into both New Year & Artis
   assert.deepEqual(idsKsm.sort(), ['pl-ksm', 'pl-ny']);
   assert.ok(!idsKsm.includes('pl-khem'), 'ខេមរៈ សិរីមន្ត must not falsely match ខេម');
 
+  const idsDance = findAutoTargetPlaylistIds({ title: 'គីឡូធុងបាស់ Remix', artist: 'ខេម' }, mockPls);
+  assert.deepEqual(idsDance.sort(), ['pl-dance', 'pl-khem']);
+
   // End-to-end local store verification: 1 single track record linked to BOTH playlists
   const nyPl = await createPlaylist('កម្រងបទចូលឆ្នាំ');
+  const dancePl = await createPlaylist('បទញ៉ាក់');
   const khemPl = await createPlaylist('ខេម');
   const beforeCount = (await readLibrary()).tracks.length;
-  const track = await addTrack({
+  const trackNy = await addTrack({
     id: 'test-auto-ny-1',
     title: 'រាំវង់ចូលឆ្នាំភូមិយើង',
     artist: 'ខេម',
@@ -959,17 +969,30 @@ test('Auto-playlist router links Khmer New Year track into both New Year & Artis
     bitrate: 64,
     sizeBytes: 1024,
   });
+  const trackDance = await addTrack({
+    id: 'test-auto-dance-1',
+    title: 'បទញ៉ាក់រាំវក់ Club Mix',
+    artist: 'ខេម',
+    duration: 195,
+    bitrate: 64,
+    sizeBytes: 1024,
+  });
 
   try {
     const lib = await readLibrary();
-    assert.equal(lib.tracks.length, beforeCount + 1, 'Track must be stored ONCE (never duplicated)');
+    assert.equal(lib.tracks.length, beforeCount + 2, 'Each track must be stored ONCE (never duplicated)');
     const nyAfter = lib.playlists.find((p) => p.id === nyPl.id);
+    const danceAfter = lib.playlists.find((p) => p.id === dancePl.id);
     const khemAfter = lib.playlists.find((p) => p.id === khemPl.id);
-    assert.ok(nyAfter.trackIds.includes(track.id), 'Should auto-link into កម្រងបទចូលឆ្នាំ');
-    assert.ok(khemAfter.trackIds.includes(track.id), 'Should auto-link into ខេម');
+    assert.ok(nyAfter.trackIds.includes(trackNy.id), 'Should auto-link New Year song into កម្រងបទចូលឆ្នាំ');
+    assert.ok(danceAfter.trackIds.includes(trackDance.id), 'Should auto-link Dance song into បទញ៉ាក់');
+    assert.ok(khemAfter.trackIds.includes(trackNy.id), 'Should auto-link New Year song into ខេម');
+    assert.ok(khemAfter.trackIds.includes(trackDance.id), 'Should auto-link Dance song into ខេម');
   } finally {
-    await deleteTrack(track.id);
+    await deleteTrack(trackNy.id);
+    await deleteTrack(trackDance.id);
     await deletePlaylist(nyPl.id);
+    await deletePlaylist(dancePl.id);
     await deletePlaylist(khemPl.id);
   }
 });

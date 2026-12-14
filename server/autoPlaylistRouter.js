@@ -1,4 +1,5 @@
 export const KHMER_NEW_YEAR_PLAYLIST_NAME = 'កម្រងបទចូលឆ្នាំ';
+export const KHMER_DANCE_PLAYLIST_NAME = 'បទញ៉ាក់';
 
 const SPECIAL_PLAYLIST_KEYWORDS = [
   'កម្រងបទចូលឆ្នាំ',
@@ -46,6 +47,35 @@ const KHMER_NEW_YEAR_REGEX = new RegExp(
     '\\bkantrum\\b',
     '\\bmadihzon\\b',
     '\\bchoul\\s*chnam\\b',
+  ].join('|'),
+  'i'
+);
+
+const KHMER_DANCE_REGEX = new RegExp(
+  [
+    'ញ៉ាក់',
+    'កន្ត្រាក់',
+    'កន្រ្តាក់',
+    'បាសបុក',
+    'បុកបាស',
+    'ធុងបាស់',
+    'បែកស្លុយ',
+    'ហុយដី',
+    'រាំវក់',
+    'រាំដាច់',
+    '\\bremix\\b',
+    '\\bvinahouse\\b',
+    '\\bvina\\s*house\\b',
+    '\\b3cha\\b',
+    '\\bedm\\b',
+    '\\bclub\\s*mix\\b',
+    '\\bparty\\s*mix\\b',
+    '\\bdance\\s*mix\\b',
+    '\\bbreakmix\\b',
+    '\\bdisco\\b',
+    '\\bdj\\b',
+    '\\bfunky\\b',
+    '\\bbass\\s*boost\\b',
   ].join('|'),
   'i'
 );
@@ -123,6 +153,16 @@ export function isKhmerNewYearPlaylist(playlist) {
   );
 }
 
+export function isKhmerDancePlaylist(playlist) {
+  const low = cleanText(playlist?.name).toLowerCase();
+  return (
+    low === KHMER_DANCE_PLAYLIST_NAME ||
+    low.includes('បទញ៉ាក់') ||
+    low.includes('ញ៉ាក់') ||
+    low.includes('khmer dance')
+  );
+}
+
 /**
  * Returns true if a track's title/album identifies a Khmer New Year or
  * traditional festive Khmer New Year dance rhythm (Romvong, Saravan, Kantrum, etc.).
@@ -134,6 +174,18 @@ export function isKhmerNewYearTrack(track) {
   const hay = `${title} ${effectiveAlbum}`.trim();
   if (!hay) return false;
   return KHMER_NEW_YEAR_REGEX.test(hay);
+}
+
+/**
+ * Returns true if a track's title/album identifies a Khmer Dance / Remix / Club / Bass / ញ៉ាក់ track.
+ */
+export function isKhmerDanceTrack(track) {
+  const title = cleanText(track?.title);
+  const album = cleanText(track?.album);
+  const effectiveAlbum = /^youtube\s*mp3$/i.test(album) ? '' : album;
+  const hay = `${title} ${effectiveAlbum}`.trim();
+  if (!hay) return false;
+  return KHMER_DANCE_REGEX.test(hay);
 }
 
 function getAliasesForPlaylistName(playlistName) {
@@ -196,7 +248,15 @@ export function findAutoTargetPlaylistIds(track, playlists = []) {
     }
   }
 
-  // 2. Auto-route into matching artist playlist(s)
+  // 2. Auto-route Khmer Dance / Remix / ញ៉ាក់ songs into បទញ៉ាក់
+  if (isKhmerDanceTrack(track)) {
+    const dancePl = playlists.find((p) => isKhmerDancePlaylist(p));
+    if (dancePl?.id) {
+      targetIds.add(dancePl.id);
+    }
+  }
+
+  // 3. Auto-route into matching artist playlist(s)
   const artistField = cleanText(track.artist);
   const titleField = cleanText(track.title);
   // Check artist field + featured credits in title (e.g. "(ft. ខេម)" or "feat. Step")
