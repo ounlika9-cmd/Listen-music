@@ -605,6 +605,11 @@ input {
   transform: scale(0.98);
 }
 
+.artist-card--returning {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(var(--accent-rgb), 0.35), var(--shadow-soft);
+}
+
 .artist-avatar-wrap {
   width: 96px;
   height: 96px;

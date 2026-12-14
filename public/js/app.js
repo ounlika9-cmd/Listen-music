@@ -46,6 +46,9 @@ const state = {
   activeLyricIndex: -1,
   activeFilter: 'all',
   searchQuery: '',
+  artistDirectoryScroll: { modern: 0, classic: 0 },
+  lastVisitedArtistId: { modern: null, classic: null },
+  pendingArtistRestoreEra: null,
   health: null,
   deferredInstallPrompt: null,
   isSeeking: false,
@@ -795,6 +798,14 @@ function renderFilters() {
       className: `chip ${item.extraClass} ${isActive ? 'active' : ''}`.trim(),
       textContent: item.label,
       onClick: () => {
+        if (
+          isArtistPlaylistSelected() &&
+          ((item.id === 'artists-modern' && inModernFlow) ||
+            (item.id === 'artists-classic' && inClassicFlow))
+        ) {
+          returnToArtistDirectory(item.id === 'artists-classic' ? 'classic' : 'modern');
+          return;
+        }
         state.activeFilter = item.id;
         renderFilters();
         renderOfflineBanner();
@@ -816,6 +827,15 @@ function renderFilters() {
     },
   });
   els.filterStrip.appendChild(mixBtn);
+}
+
+function returnToArtistDirectory(era = 'modern') {
+  const safeEra = era === 'classic' ? 'classic' : 'modern';
+  state.pendingArtistRestoreEra = safeEra;
+  state.activeFilter = safeEra === 'classic' ? 'artists-classic' : 'artists-modern';
+  renderFilters();
+  renderOfflineBanner();
+  renderTracks();
 }
 
 function renderArtistDirectory(era = 'modern') {
@@ -868,13 +888,21 @@ function renderArtistDirectory(era = 'modern') {
       {
         type: 'button',
         className: `artist-card ${era === 'classic' ? 'artist-card--classic' : ''}`.trim(),
+        'data-artist-id': pl.id,
         onClick: () => {
+          state.artistDirectoryScroll[era] =
+            window.scrollY || document.documentElement.scrollTop || 0;
+          state.lastVisitedArtistId[era] = pl.id;
           state.activeFilter = pl.id;
           state.searchQuery = '';
           if (els.librarySearch) els.librarySearch.value = '';
+          try {
+            window.history.pushState({ sorasoundArtistEra: era, artistId: pl.id }, '');
+          } catch {}
           renderFilters();
           renderOfflineBanner();
           renderTracks();
+          window.scrollTo({ top: 0, behavior: 'instant' });
         },
       },
       [
@@ -887,6 +915,32 @@ function renderArtistDirectory(era = 'modern') {
       ]
     );
     els.artistGrid.appendChild(card);
+  }
+
+  if (state.pendingArtistRestoreEra === era) {
+    state.pendingArtistRestoreEra = null;
+    const savedY = Number(state.artistDirectoryScroll[era]) || 0;
+    const targetId = state.lastVisitedArtistId[era];
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        if (savedY > 0) {
+          window.scrollTo({ top: savedY, behavior: 'instant' });
+        }
+        if (targetId) {
+          const targetCard = [...els.artistGrid.querySelectorAll('.artist-card')].find(
+            (c) => c.dataset.artistId === targetId
+          );
+          if (targetCard) {
+            const rect = targetCard.getBoundingClientRect();
+            if (rect.top < 70 || rect.bottom > window.innerHeight - 80) {
+              targetCard.scrollIntoView({ block: 'center', behavior: 'instant' });
+            }
+            targetCard.classList.add('artist-card--returning');
+            setTimeout(() => targetCard.classList.remove('artist-card--returning'), 1200);
+          }
+        }
+      });
+    });
   }
 }
 
@@ -910,10 +964,7 @@ function renderSelectedArtistHeader(tracks) {
     className: 'artist-back-btn',
     textContent: era === 'classic' ? t('classicArtistsBackBtn') : t('artistsBackBtn'),
     onClick: () => {
-      state.activeFilter = era === 'classic' ? 'artists-classic' : 'artists-modern';
-      renderFilters();
-      renderOfflineBanner();
-      renderTracks();
+      returnToArtistDirectory(era);
     },
   });
 
@@ -1968,6 +2019,14 @@ function bindEvents() {
   });
   window.addEventListener('offline', () => {
     renderOfflineBanner();
+  });
+
+  window.addEventListener('popstate', () => {
+    if (isArtistPlaylistSelected()) {
+      const pl = state.playlists.find((p) => p.id === state.activeFilter);
+      const era = pl ? getArtistEra(pl) : 'modern';
+      returnToArtistDirectory(era);
+    }
   });
 
   els.librarySearch.addEventListener('input', (e) => {
