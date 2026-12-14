@@ -2718,3 +2718,212 @@ button.lyric-line:hover {
   color: var(--accent-soft);
   min-width: 26px;
 }
+
+/* POPULAR / TRENDING SHELF & CHART */
+.chip.popular-chip {
+  border-color: rgba(var(--accent-rgb), 0.35);
+}
+
+.popular-shelf {
+  margin-bottom: 18px;
+}
+
+.popular-shelf-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.popular-shelf-title {
+  margin: 0;
+  font-size: 1.02rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.popular-shelf-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.popular-action-btn {
+  border: none;
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 0.74rem;
+  font-weight: 700;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-contrast);
+  cursor: pointer;
+}
+
+.popular-see-all-btn {
+  border: 1px solid var(--border-strong);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 0.74rem;
+  font-weight: 600;
+  background: var(--bg-card);
+  color: var(--accent-soft);
+  cursor: pointer;
+}
+
+.popular-rail {
+  display: flex;
+  gap: 12px;
+  overflow-x: auto;
+  padding: 2px 2px 8px;
+  scroll-snap-type: x mandatory;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.popular-rail::-webkit-scrollbar {
+  display: none;
+}
+
+.popular-card {
+  flex: 0 0 136px;
+  scroll-snap-align: start;
+  display: flex;
+  flex-direction: column;
+  text-align: left;
+  padding: 8px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg-card);
+  cursor: pointer;
+  transition: transform 160ms ease, border-color 160ms ease, background 160ms ease;
+}
+
+.popular-card:hover {
+  transform: translateY(-2px);
+  border-color: rgba(var(--accent-rgb), 0.45);
+  background: var(--bg-card-hover);
+}
+
+.popular-card.playing {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(var(--accent-rgb), 0.3);
+}
+
+.popular-card-art {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 10px;
+  overflow: hidden;
+  background: var(--bg-surface);
+  margin-bottom: 8px;
+}
+
+.popular-card-art img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+
+.popular-rank {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  font-weight: 700;
+  background: rgba(9, 11, 16, 0.78);
+  color: #f3f5f9;
+  backdrop-filter: blur(6px);
+}
+
+.popular-play-badge {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.72rem;
+  background: linear-gradient(135deg, var(--accent), var(--accent-2));
+  color: var(--accent-contrast);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+}
+
+.popular-card-title {
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.28;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+  min-height: 2.1em;
+}
+
+.popular-card-artist {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 2px;
+}
+
+.popular-card-plays {
+  margin-top: 6px;
+  font-size: 0.68rem;
+  font-weight: 600;
+  color: var(--accent-soft);
+}
+
+.track-rank-badge {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  font-weight: 700;
+  min-width: 28px;
+  text-align: center;
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
+
+.rank-top-1 {
+  background: linear-gradient(135deg, #fbbf24, #f59e0b) !important;
+  color: #111318 !important;
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.rank-top-2 {
+  background: linear-gradient(135deg, #e2e8f0, #94a3b8) !important;
+  color: #0f172a !important;
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.rank-top-3 {
+  background: linear-gradient(135deg, #fdba74, #c2410c) !important;
+  color: #ffffff !important;
+  border-radius: 999px;
+  padding: 2px 7px;
+}
+
+.badge-plays {
+  color: var(--accent-soft);
+  font-weight: 600;
+}
+
+.popular-chart-banner {
+  width: 100%;
+  justify-content: space-between;
+  align-items: center;
+}

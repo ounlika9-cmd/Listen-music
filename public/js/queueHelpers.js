@@ -1,3 +1,31 @@
+export function rankPopularTracks(tracks, limit = 50) {
+  if (!Array.isArray(tracks) || tracks.length === 0) return [];
+  const engaged = [];
+  const discovery = [];
+
+  for (const track of tracks) {
+    if (!track) continue;
+    const plays = Number(track.playCount) || 0;
+    if (plays > 0 || track.favorite) {
+      engaged.push(track);
+    } else {
+      discovery.push(track);
+    }
+  }
+
+  engaged.sort((a, b) => {
+    const playDiff = (Number(b.playCount) || 0) - (Number(a.playCount) || 0);
+    if (playDiff !== 0) return playDiff;
+    const favDiff = Number(Boolean(b.favorite)) - Number(Boolean(a.favorite));
+    if (favDiff !== 0) return favDiff;
+    return String(b.createdAt || '').localeCompare(String(a.createdAt || ''));
+  });
+
+  const diverseRest = interleaveByArtist(discovery);
+  const combined = [...engaged, ...diverseRest];
+  return Number.isFinite(limit) && limit > 0 ? combined.slice(0, limit) : combined;
+}
+
 export function normalizeArtistKey(artist) {
   const raw = String(artist || '').trim();
   if (!raw) return 'unknown';

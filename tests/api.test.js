@@ -881,3 +881,23 @@ test('Visitor analytics records unique devices, filters bots, and reports summar
   assert.ok(s.devices.desktop >= 1);
   assert.equal(s.dailyChart.length, 7);
 });
+
+test('rankPopularTracks ranks by playCount, boosts favorites, and diversifies unplayed hits', async () => {
+  const { rankPopularTracks } = await import('../public/js/queueHelpers.js');
+  const sample = [
+    { id: '1', title: 'A1', artist: 'Artist A', playCount: 0, favorite: false },
+    { id: '2', title: 'A2', artist: 'Artist A', playCount: 0, favorite: false },
+    { id: '3', title: 'B1', artist: 'Artist B', playCount: 15, favorite: false },
+    { id: '4', title: 'C1', artist: 'Artist C', playCount: 42, favorite: false },
+    { id: '5', title: 'D1', artist: 'Artist D', playCount: 0, favorite: true },
+    { id: '6', title: 'E1', artist: 'Artist E', playCount: 0, favorite: false },
+  ];
+
+  const ranked = rankPopularTracks(sample, 5);
+  assert.equal(ranked.length, 5);
+  assert.equal(ranked[0].id, '4'); // 42 plays first
+  assert.equal(ranked[1].id, '3'); // 15 plays second
+  assert.equal(ranked[2].id, '5'); // favorite third
+  // Remaining unplayed slots should diversify artists (not two consecutive Artist A)
+  assert.notEqual(ranked[3].artist, ranked[4].artist);
+});

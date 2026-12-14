@@ -13,6 +13,7 @@ import {
   interleaveByArtist,
   parseLyrics,
   propagateRepeatedLyricEdits,
+  rankPopularTracks,
   replaceLyricPhrasePreserveTimestamps,
 } from './queueHelpers.js';
 import {
@@ -69,6 +70,7 @@ const els = {
   offlineSyncBtn: document.getElementById('offline-sync-btn'),
   offlineSyncBar: document.getElementById('offline-sync-bar'),
   offlineSyncFill: document.getElementById('offline-sync-fill'),
+  popularShelf: document.getElementById('popular-shelf'),
   artistHeader: document.getElementById('artist-header'),
   artistGrid: document.getElementById('artist-grid'),
   trackList: document.getElementById('track-list'),
@@ -596,6 +598,19 @@ async function syncAllTracksOffline(targetTracks = state.tracks) {
 
 function getFilteredTracks() {
   let list = [...state.tracks];
+  const q = state.searchQuery.trim().toLowerCase();
+
+  if (state.activeFilter === 'popular') {
+    if (q) {
+      list = list.filter(
+        (tr) =>
+          (tr.title || '').toLowerCase().includes(q) ||
+          (tr.artist || '').toLowerCase().includes(q)
+      );
+    }
+    return rankPopularTracks(list, 50);
+  }
+
   if (state.activeFilter === 'favorites') {
     list = list.filter((tr) => tr.favorite);
   } else if (state.activeFilter === 'offline') {
@@ -608,7 +623,6 @@ function getFilteredTracks() {
     }
   }
 
-  const q = state.searchQuery.trim().toLowerCase();
   if (q) {
     list = list.filter(
       (tr) =>
@@ -732,6 +746,7 @@ function isArtistDirectoryFilter(filter = state.activeFilter) {
 function isArtistPlaylistSelected() {
   return (
     state.activeFilter !== 'all' &&
+    state.activeFilter !== 'popular' &&
     state.activeFilter !== 'favorites' &&
     state.activeFilter !== 'offline' &&
     !isArtistDirectoryFilter()
@@ -755,6 +770,7 @@ function renderFilters() {
 
   const items = [
     { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' },
+    { id: 'popular', label: t('filterPopular'), extraClass: 'popular-chip' },
     {
       id: 'artists-modern',
       label: `${t('filterModernArtists')} (${modernCount})`,
@@ -950,17 +966,161 @@ async function handleCreatePlaylist() {
   }
 }
 
+function renderPopularShelf() {
+  if (!els.popularShelf) return;
+  const shouldShow =
+    state.activeFilter === 'all' &&
+    !state.searchQuery.trim() &&
+    state.tracks.length > 0;
+
+  if (!shouldShow) {
+    els.popularShelf.classList.add('hidden');
+    els.popularShelf.innerHTML = '';
+    return;
+  }
+
+  const topTracks = rankPopularTracks(state.tracks, 50);
+  const spotlight = topTracks.slice(0, 12);
+  if (spotlight.length === 0) {
+    els.popularShelf.classList.add('hidden');
+    els.popularShelf.innerHTML = '';
+    return;
+  }
+
+  els.popularShelf.innerHTML = '';
+  els.popularShelf.classList.remove('hidden');
+
+  const header = el('div', { className: 'popular-shelf-header' }, [
+    el('h2', { className: 'popular-shelf-title', textContent: t('popularShelfTitle') }),
+    el('div', { className: 'popular-shelf-actions' }, [
+      el('button', {
+        type: 'button',
+        className: 'popular-action-btn',
+        textContent: t('artistsPlayAllBtn'),
+        onClick: () => {
+          player.setQueue(topTracks, topTracks[0].id);
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: 'popular-see-all-btn',
+        textContent: t('popularSeeAllBtn'),
+        onClick: () => {
+          state.activeFilter = 'popular';
+          renderFilters();
+          renderOfflineBanner();
+          renderTracks();
+        },
+      }),
+    ]),
+  ]);
+
+  const rail = el('div', { className: 'popular-rail' });
+  const activeId = player.currentTrack?.id;
+
+  spotlight.forEach((track, idx) => {
+    const rank = idx + 1;
+    const isCurrent = track.id === activeId;
+    const plays = Number(track.playCount) || 0;
+    const rankClass = rank <= 3 ? `popular-rank rank-top-${rank}` : 'popular-rank';
+
+    const artWrap = el('div', { className: 'popular-card-art' }, [
+      el('img', {
+        src: getTrackCoverUrl(track),
+        alt: track.title,
+        loading: 'lazy',
+        onError: (e) => {
+          if (!e.target.dataset.fb) {
+            e.target.dataset.fb = '1';
+            e.target.src = '/icons/icon-192.png';
+          }
+        },
+      }),
+      el('span', { className: rankClass, textContent: `#${rank}` }),
+      isCurrent && player.isPlaying
+        ? el('div', { className: 'eq-bars' }, [el('span'), el('span'), el('span')])
+        : el('span', { className: 'popular-play-badge', textContent: '▶' }),
+    ]);
+
+    const card = el(
+      'button',
+      {
+        type: 'button',
+        className: `popular-card ${isCurrent ? 'playing' : ''}`.trim(),
+        onClick: () => {
+          if (isCurrent) {
+            player.togglePlay();
+          } else {
+            player.setQueue(topTracks, track.id);
+          }
+        },
+      },
+      [
+        artWrap,
+        el('div', { className: 'popular-card-title', textContent: track.title }),
+        el('div', { className: 'popular-card-artist', textContent: track.artist || 'Unknown' }),
+        el('span', {
+          className: 'popular-card-plays',
+          textContent: plays > 0 ? `🔥 ${plays} ${t('playsUnit')}` : `🔥 ${t('popularTag')}`,
+        }),
+      ]
+    );
+
+    rail.appendChild(card);
+  });
+
+  els.popularShelf.appendChild(header);
+  els.popularShelf.appendChild(rail);
+}
+
+function renderPopularChartHeader(tracks) {
+  if (!els.artistHeader) return;
+  els.artistHeader.innerHTML = '';
+  els.artistHeader.classList.remove('hidden');
+
+  const meta = el('div', { className: 'artist-header-meta' }, [
+    el('h2', { textContent: t('popularChartTitle') }),
+    el('span', { textContent: t('popularChartSub') }),
+  ]);
+
+  const playTopBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-primary artist-play-all-btn',
+    textContent: t('popularPlayTopBtn'),
+    onClick: () => {
+      if (tracks.length > 0) {
+        player.setQueue(tracks, tracks[0].id);
+      }
+    },
+  });
+
+  els.artistHeader.appendChild(
+    el('div', { className: 'artist-header-top popular-chart-banner' }, [meta, playTopBtn])
+  );
+}
+
 function renderTracks() {
   if (isArtistDirectoryFilter()) {
+    if (els.popularShelf) {
+      els.popularShelf.classList.add('hidden');
+      els.popularShelf.innerHTML = '';
+    }
     renderArtistDirectory(state.activeFilter === 'artists-classic' ? 'classic' : 'modern');
     return;
   }
 
+  renderPopularShelf();
+
   if (els.artistGrid) els.artistGrid.classList.add('hidden');
   els.trackList.classList.remove('hidden');
 
+  const isPopularView = state.activeFilter === 'popular';
   const tracks = getFilteredTracks();
-  renderSelectedArtistHeader(tracks);
+  if (isPopularView) {
+    renderPopularChartHeader(tracks);
+  } else {
+    renderSelectedArtistHeader(tracks);
+  }
   els.trackList.innerHTML = '';
 
   const showEmpty = state.tracks.length === 0 || tracks.length === 0;
@@ -969,9 +1129,10 @@ function renderTracks() {
 
   const activeId = player.currentTrack?.id;
 
-  for (const track of tracks) {
+  tracks.forEach((track, idx) => {
     const isCurrent = track.id === activeId;
     const isOffline = state.offlineIds.has(track.id);
+    const plays = Number(track.playCount) || 0;
 
     const coverImg = el('img', {
       src: getTrackCoverUrl(track),
@@ -987,12 +1148,35 @@ function renderTracks() {
     }
 
     const subChildren = [el('span', { className: 'track-artist', textContent: track.artist || 'Unknown' })];
+    if (plays > 0) {
+      subChildren.push(
+        el('span', {
+          className: 'badge-plays',
+          textContent: `🔥 ${plays} ${t('playsUnit')}`,
+        })
+      );
+    }
     if (isOffline) {
       subChildren.push(el('span', { className: 'badge-offline', textContent: 'Offline' }));
     }
     if (track.bitrate) {
       subChildren.push(el('span', { textContent: `${track.bitrate}k` }));
     }
+
+    const playAreaChildren = [];
+    if (isPopularView) {
+      const rank = idx + 1;
+      const rankCls = rank <= 3 ? `track-rank-badge rank-top-${rank}` : 'track-rank-badge';
+      playAreaChildren.push(el('span', { className: rankCls, textContent: `#${rank}` }));
+    }
+    playAreaChildren.push(
+      coverWrap,
+      el('div', { className: 'track-info' }, [
+        el('span', { className: 'track-title', textContent: track.title }),
+        el('div', { className: 'track-sub' }, subChildren),
+      ]),
+      el('span', { className: 'track-duration', textContent: formatDuration(track.duration) })
+    );
 
     const playArea = el(
       'button',
@@ -1003,19 +1187,13 @@ function renderTracks() {
           if (isCurrent) {
             player.togglePlay();
           } else {
-            const queueTracks = state.mixArtists ? interleaveByArtist(tracks, track.id) : tracks;
+            const queueTracks =
+              !isPopularView && state.mixArtists ? interleaveByArtist(tracks, track.id) : tracks;
             player.setQueue(queueTracks, track.id);
           }
         },
       },
-      [
-        coverWrap,
-        el('div', { className: 'track-info' }, [
-          el('span', { className: 'track-title', textContent: track.title }),
-          el('div', { className: 'track-sub' }, subChildren),
-        ]),
-        el('span', { className: 'track-duration', textContent: formatDuration(track.duration) }),
-      ]
+      playAreaChildren
     );
 
     const favBtn = el('button', {
@@ -1040,7 +1218,7 @@ function renderTracks() {
       [playArea, el('div', { className: 'track-actions' }, [favBtn, moreBtn])]
     );
     els.trackList.appendChild(row);
-  }
+  });
 }
 
 async function toggleFavorite(track) {
@@ -1919,6 +2097,13 @@ function bindEvents() {
   player.addEventListener('playcount', async (e) => {
     const tr = e.detail?.track;
     if (!tr) return;
+    const localTr = state.tracks.find((item) => item.id === tr.id);
+    if (localTr) {
+      localTr.playCount = (Number(localTr.playCount) || 0) + 1;
+      if (state.activeFilter === 'all' || state.activeFilter === 'popular') {
+        renderTracks();
+      }
+    }
     apiJson(`/api/tracks/${encodeURIComponent(tr.id)}`, {
       method: 'PATCH',
       body: JSON.stringify({ incrementPlayCount: true }),
