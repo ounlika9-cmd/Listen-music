@@ -658,6 +658,7 @@ const ARTIST_PORTRAITS = [
   { match: ['ឆន សុវណ្ណរាជ', 'ឆន សុវណ្ណារាជ', 'ឆនសុវណ្ណរាជ', 'ឆនសុវណ្ណារាជ', 'chhorn sovannareach', 'chorn sovannareach'], src: '/images/artists/chhorn-sovannareach.jpg' },
   { match: ['រ៉ាប៊ី', 'រ៉ា ប៊ី', 'រ៉ាបុី', 'រ៉ា បុី', 'rabee'], src: '/images/artists/rabee.jpg' },
   { match: ['យូរី', 'យូ រី', 'យូរិ', 'yuri', 'youry'], src: '/images/artists/yuri.jpg' },
+  { match: ['រ៉េត ស៊ូហ្សាណា', 'រ៉េតស៊ូហ្សាណា', 'រ៉េត សូហ្សាណា', 'ស៊ូហ្សាណា', 'reth suzana', 'suzana'], src: '/images/artists/reth-suzana.jpg' },
   { match: ['ស៊ីន ស៊ីសាមុត', 'ស៊ិន ស៊ីសាមុត', 'ស៊ីនស៊ីសាមុត', 'sinn sisamouth', 'sin sisamouth'], src: '/images/artists/sinn-sisamouth.jpg' },
   { match: ['ប៉ែន រ៉ន', 'ប៉ែនរ៉ន', 'pen ran', 'pan ron', 'pen ron'], src: '/images/artists/pen-ran.jpg' },
   { match: ['រស់ សេរីសុទ្ធា', 'រស់ សិរីសុទ្ធា', 'រស់សេរីសុទ្ធា', 'ros sereysothea', 'ros serey sothea'], src: '/images/artists/ros-sereysothea.jpg' },
