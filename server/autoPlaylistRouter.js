@@ -125,6 +125,7 @@ const ARTIST_ALIAS_GROUPS = [
   ['ម៉េង កែវពេជ្ជតា', 'មេង កែវពេជ្ជតា', 'ម៉េង កែវពេជ្រចិន្តា', 'meng keopichenda', 'meng keopichda'],
   ['step'],
   ['ខាត់ សួស្តី', 'ខាត់ សួស្ដី', 'khat suosdey'],
+  ['ខាត់ សុឃីម', 'ខាត់ សុខីម', 'ខាត់សុឃីម', 'khat sokhim', 'khat sokim'],
   ['ពែកមី', 'ពែក មី', 'pekmi', 'peakmi'],
   ['ចឺម', 'នាយ ចឺម', 'neay jerm'],
 ];

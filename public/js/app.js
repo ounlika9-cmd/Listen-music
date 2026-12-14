@@ -699,6 +699,7 @@ const ARTIST_PORTRAITS = [
   { match: ['កែវ វាសនា', 'កែវវាសនា', 'keo veasna'], src: '/images/artists/keo-veasna.jpg' },
   { match: ['step'], src: '/images/artists/step.jpg' },
   { match: ['ខាត់ សួស្តី', 'ខាត់ សួស្ដី', 'ខាត់សួស្តី', 'khat suosdey'], src: '/images/artists/khat-suosdey.jpg' },
+  { match: ['ខាត់ សុឃីម', 'ខាត់ សុខីម', 'ខាត់សុឃីម', 'khat sokhim', 'khat sokim'], src: '/images/artists/khat-sokhim.jpg' },
   { match: ['ពែកមី', 'ពែក មី', 'pekmi', 'peakmi'], src: '/images/artists/pekmi.jpg' },
   { match: ['ចឺម', 'នាយ ចឺម', 'neay jerm', 'jerm'], src: '/images/artists/neay-jerm.jpg' },
   { match: ['ស៊ីន ស៊ីសាមុត', 'ស៊ិន ស៊ីសាមុត', 'ស៊ីនស៊ីសាមុត', 'sinn sisamouth', 'sin sisamouth'], src: '/images/artists/sinn-sisamouth.jpg' },
