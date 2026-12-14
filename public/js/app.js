@@ -63,8 +63,6 @@ const els = {
   navConvertText: document.getElementById('nav-convert-text'),
 
   librarySearch: document.getElementById('library-search'),
-  uploadBtnText: document.getElementById('upload-btn-text'),
-  uploadInput: document.getElementById('audio-upload-input'),
   filterStrip: document.getElementById('filter-strip'),
   offlineSyncBanner: document.getElementById('offline-sync-banner'),
   offlineSyncText: document.getElementById('offline-sync-text'),
@@ -325,7 +323,6 @@ function applyLanguage() {
   els.navConvertText.textContent = t('tabConvert');
 
   els.librarySearch.placeholder = t('searchPlaceholder');
-  els.uploadBtnText.textContent = t('uploadBtn');
   els.emptyTitle.textContent = t('emptyLibraryTitle');
   els.emptyDesc.textContent = t('emptyLibraryDesc');
   els.emptyGoConvert.textContent = t('goToConverter');
@@ -2195,46 +2192,6 @@ function bindEvents() {
     state.searchQuery = e.target.value;
     renderOfflineBanner();
     renderTracks();
-  });
-
-  els.uploadInput.addEventListener('change', async (e) => {
-    const files = [...(e.target.files || [])];
-    if (files.length === 0) return;
-    const formData = new FormData();
-    for (const file of files) {
-      formData.append('files', file);
-    }
-    try {
-      const passcode = getPasscode();
-      const res = await fetch('/api/tracks/upload', {
-        method: 'POST',
-        headers: passcode ? { 'x-app-passcode': passcode } : {},
-        body: formData,
-      });
-      const data = await res.json();
-      if (res.status === 401 && data.code === 'PASSCODE_REQUIRED') {
-        const unlocked = await promptPasscodeUnlock();
-        if (unlocked) {
-          const retryRes = await fetch('/api/tracks/upload', {
-            method: 'POST',
-            headers: { 'x-app-passcode': getPasscode() },
-            body: formData,
-          });
-          const retryData = await retryRes.json();
-          if (!retryRes.ok) throw new Error(retryData.error || 'Upload failed');
-          showToast(t('toastUploaded'));
-          await refreshLibrary();
-          return;
-        }
-      }
-      if (!res.ok) throw new Error(data.error || 'Upload failed');
-      showToast(t('toastUploaded'));
-      await refreshLibrary();
-    } catch (err) {
-      showToast(err.message);
-    } finally {
-      els.uploadInput.value = '';
-    }
   });
 
   els.ytPasteBtn.addEventListener('click', async () => {
