@@ -16,6 +16,7 @@ import {
   getExternalStorageConfig,
   getGeminiConfig,
   getLanUrls,
+  getSupabasePoolSoftLimitBytes,
   getSupabaseStoragePools,
   isVercelRuntime,
 } from '../config.js';
@@ -260,7 +261,23 @@ export function createApiRouter() {
     if (supabaseConfigured && !externalStorage.configured) {
       touchExtraSupabasePools();
     }
-    const supabasePoolCount = supabaseConfigured ? Math.max(1, getSupabaseStoragePools().length) : 0;
+    const configuredPools = supabaseConfigured
+      ? getSupabaseStoragePools().map((p) => {
+          let host = p.url;
+          try {
+            host = new URL(p.url).host;
+          } catch {}
+          return {
+            index: p.index,
+            host,
+            bucket: p.bucket,
+            capacityMb: 1024,
+            softLimitMb: Math.round(getSupabasePoolSoftLimitBytes() / (1024 * 1024)),
+            writable: Boolean(p.secretKey),
+          };
+        })
+      : [];
+    const supabasePoolCount = supabaseConfigured ? Math.max(1, configuredPools.length) : 0;
     const storageProvider = externalStorage.configured
       ? 'external-s3'
       : supabaseConfigured
@@ -295,6 +312,7 @@ export function createApiRouter() {
         storageProviderLabel,
         storageCapacityGb,
         supabasePoolCount,
+        pools: configuredPools,
       },
       ai: {
         lyricsEnabled: gemini.configured,

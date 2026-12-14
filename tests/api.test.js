@@ -595,6 +595,11 @@ test('Multi-Supabase storage pool detects extra projects, matches pool URLs, and
   assert.equal(health.cloud.storageProviderLabel, 'Supabase ×2');
   assert.equal(health.cloud.storageCapacityGb, 2);
   assert.equal(health.cloud.supabasePoolCount, 2);
+  assert.equal(health.cloud.pools.length, 2);
+  assert.equal(health.cloud.pools[0].index, 1);
+  assert.equal(health.cloud.pools[1].index, 2);
+  assert.equal(health.cloud.pools[1].host, 'proj2.supabase.co');
+  assert.equal(health.cloud.pools[1].secretKey, undefined);
 });
 
 test('Gemini AI lyrics transcribes audio directly to synced LRC and saves to track', async (t) => {

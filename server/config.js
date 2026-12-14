@@ -55,7 +55,7 @@ export function getSupabaseStoragePools() {
     });
   }
 
-  for (let i = 2; i <= 10; i += 1) {
+  for (let i = 2; i <= 50; i += 1) {
     const url = (process.env[`SUPABASE_STORAGE_${i}_URL`] || '').trim().replace(/\/+$/, '');
     const secretKey = (process.env[`SUPABASE_STORAGE_${i}_SECRET_KEY`] || '').trim();
     const bucket = (process.env[`SUPABASE_STORAGE_${i}_BUCKET`] || primary.bucket || 'music').trim() || 'music';

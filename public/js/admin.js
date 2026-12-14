@@ -1098,12 +1098,13 @@ function renderStatus() {
 
   if (els.poolsList) {
     els.poolsList.innerHTML = '';
+    const km = i18n.lang === 'km';
     const byHost = new Map();
     for (const tr of state.tracks) {
       let host = 'Local';
       if (tr.audioUrl && /^https?:\/\//i.test(tr.audioUrl)) {
         try {
-          host = new URL(tr.audioUrl).host;
+          host = new URL(tr.audioUrl).host.toLowerCase();
         } catch {}
       }
       const cur = byHost.get(host) || { count: 0, bytes: 0 };
@@ -1112,16 +1113,89 @@ function renderStatus() {
       byHost.set(host, cur);
     }
 
-    let idx = 0;
+    const configuredPools = Array.isArray(state.health?.cloud?.pools)
+      ? [...state.health.cloud.pools].sort((a, b) => (a.index || 0) - (b.index || 0))
+      : [];
+
+    const displayPools = [];
+    const seenHosts = new Set();
+
+    for (const p of configuredPools) {
+      const hostKey = String(p.host || '').toLowerCase();
+      seenHosts.add(hostKey);
+      const stat = byHost.get(hostKey) || { count: 0, bytes: 0 };
+      displayPools.push({
+        label: `Pool ${p.index} · ${p.host}`,
+        count: stat.count,
+        bytes: stat.bytes,
+        capacityMb: Number(p.capacityMb) || 1024,
+        softLimitMb: Number(p.softLimitMb) || 850,
+      });
+    }
+
+    // Include any track hosts not listed in configuredPools (e.g. Local or external S3)
+    let extraIdx = displayPools.length;
     for (const [host, stat] of byHost.entries()) {
-      idx += 1;
-      const usedMb = stat.bytes / (1024 * 1024);
-      const pct = Math.min(100, Math.round((usedMb / 1024) * 100));
+      if (seenHosts.has(host)) continue;
+      extraIdx += 1;
+      displayPools.push({
+        label: `Pool ${extraIdx} · ${host}`,
+        count: stat.count,
+        bytes: stat.bytes,
+        capacityMb: 1024,
+        softLimitMb: 850,
+      });
+    }
+
+    if (displayPools.length > 0) {
+      const totalUsedMb = displayPools.reduce((sum, p) => sum + p.bytes / (1024 * 1024), 0);
+      const totalCapMb = displayPools.reduce((sum, p) => sum + p.capacityMb, 0);
+      const totalFreeMb = Math.max(0, totalCapMb - totalUsedMb);
+      const totalPct = Math.min(100, Math.round((totalUsedMb / Math.max(1, totalCapMb)) * 100));
+      els.poolsList.appendChild(
+        el('div', {
+          className: 'admin-pool-card',
+          style: 'border-color: rgba(var(--accent-rgb), 0.45); background: rgba(var(--accent-rgb), 0.08);',
+        }, [
+          el('div', { className: 'admin-pool-head' }, [
+            el('strong', {
+              textContent: km
+                ? `សរុបទាំង ${displayPools.length} Pools (${(totalCapMb / 1024).toFixed(0)} GB)`
+                : `Total Across ${displayPools.length} Pools (${(totalCapMb / 1024).toFixed(0)} GB)`,
+            }),
+            el('span', {
+              textContent: km
+                ? `ប្រើអស់ ${totalUsedMb.toFixed(1)} MB · នៅទំនេរ ${totalFreeMb.toFixed(1)} MB (${totalPct}%)`
+                : `Used ${totalUsedMb.toFixed(1)} MB · Free ${totalFreeMb.toFixed(1)} MB (${totalPct}%)`,
+            }),
+          ]),
+          el('div', { className: 'progress-bar' }, [
+            el('div', { className: 'progress-fill', style: `width:${totalPct}%` }),
+          ]),
+        ])
+      );
+    }
+
+    for (const p of displayPools) {
+      const usedMb = p.bytes / (1024 * 1024);
+      const freeMb = Math.max(0, p.capacityMb - usedMb);
+      const pct = Math.min(100, Math.round((usedMb / p.capacityMb) * 100));
+      const isReady = usedMb < p.softLimitMb;
+      const statusBadge = isReady
+        ? km
+          ? `🟢 ទំនេរ ${freeMb.toFixed(0)} MB`
+          : `🟢 ${freeMb.toFixed(0)} MB free`
+        : km
+        ? '🟠 ពេញកម្រិតសុវត្ថិភាព'
+        : '🟠 Soft limit reached';
+
       els.poolsList.appendChild(
         el('div', { className: 'admin-pool-card' }, [
           el('div', { className: 'admin-pool-head' }, [
-            el('strong', { textContent: `Pool ${idx} · ${host}` }),
-            el('span', { textContent: `${stat.count} ${t('tracksCount')} · ${usedMb.toFixed(1)} MB / 1024 MB (${pct}%)` }),
+            el('strong', { textContent: p.label }),
+            el('span', {
+              textContent: `${p.count} ${t('tracksCount')} · ${usedMb.toFixed(1)} MB / ${p.capacityMb} MB (${pct}%) · ${statusBadge}`,
+            }),
           ]),
           el('div', { className: 'progress-bar' }, [
             el('div', { className: 'progress-fill', style: `width:${pct}%` }),
