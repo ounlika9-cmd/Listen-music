@@ -38,7 +38,7 @@
   --radius-sm: 10px;
   --radius-md: 16px;
   --radius-lg: 22px;
-  --nav-h: 66px;
+  --nav-h: 0px;
   --mini-h: 68px;
   --font-sans: 'Kantumruy Pro', 'Plus Jakarta Sans', 'Khmer OS Siemreap', 'Leelawadee UI', system-ui, sans-serif;
   --font-mono: 'JetBrains Mono', ui-monospace, monospace;
@@ -1319,12 +1319,12 @@ input {
   color: #fca5a5;
 }
 
-/* MINI PLAYER & BOTTOM NAV */
+/* MINI PLAYER */
 .mini-player {
   position: fixed;
   left: 50%;
   transform: translateX(-50%);
-  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 6px);
+  bottom: calc(var(--nav-h) + env(safe-area-inset-bottom) + 10px);
   width: calc(100% - 20px);
   max-width: 950px;
   height: var(--mini-h);

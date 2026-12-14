@@ -1,7 +1,7 @@
 export const TRANSLATIONS = {
   km: {
     appTitle: 'ស្តាប់តន្ត្រី',
-    appSubtitle: 'ចាក់ចម្រៀងបិទអេក្រង់ & បំប្លែង YouTube',
+    appSubtitle: 'ចាក់ចម្រៀងបិទអេក្រង់ · ស្តាប់គ្រប់ពេល',
     tabLibrary: 'បណ្ណាល័យ',
     tabConvert: 'YouTube → MP3',
     tabPhone: 'ទូរស័ព្ទ',
@@ -22,7 +22,7 @@ export const TRANSLATIONS = {
     newPlaylistBtn: '+ បង្កើត Playlist',
     playlistPrompt: 'បញ្ចូលឈ្មោះ Playlist ថ្មី៖',
     emptyLibraryTitle: 'មិនទាន់មានបទចម្រៀងនៅឡើយទេ',
-    emptyLibraryDesc: 'ចូលទៅកាន់ផ្ទាំង YouTube → MP3 ដើម្បីបំប្លែងវីដេអូ YouTube ជា MP3 ឬបន្ថែមឯកសារចម្រៀងពីទូរស័ព្ទ/កុំព្យូទ័រ។',
+    emptyLibraryDesc: 'រកមិនឃើញបទចម្រៀងក្នុងផ្នែកនេះទេ សូមជ្រើសរើសតារាចម្រៀង ឬស្វែងរកបទផ្សេងទៀត។',
     goToConverter: 'បំប្លែងពី YouTube ឥឡូវនេះ',
     converterHeroTitle: 'បំប្លែងវីដេអូ YouTube ទៅជា MP3',
     converterHeroDesc: 'បិទភ្ជាប់ Link YouTube ឬស្វែងរកឈ្មោះបទចម្រៀង ដើម្បីទាញយកជា MP3 គុណភាពខ្ពស់ ហើយចាក់ស្ដាប់ទោះបិទអេក្រង់ទូរស័ព្ទ។',
@@ -174,7 +174,7 @@ export const TRANSLATIONS = {
   },
   en: {
     appTitle: 'ស្តាប់តន្ត្រី',
-    appSubtitle: 'Background Music Player & YT → MP3',
+    appSubtitle: 'Background Music Player · Listen Anytime',
     tabLibrary: 'Library',
     tabConvert: 'YT → MP3',
     tabPhone: 'Phone & Lock Screen',
@@ -195,7 +195,7 @@ export const TRANSLATIONS = {
     newPlaylistBtn: '+ New Playlist',
     playlistPrompt: 'Enter new playlist name:',
     emptyLibraryTitle: 'Your music library is empty',
-    emptyLibraryDesc: 'Switch to the YT → MP3 tab to convert YouTube videos into MP3s, or upload local audio files.',
+    emptyLibraryDesc: 'No songs in this section yet. Try choosing another artist or search query.',
     goToConverter: 'Convert from YouTube',
     converterHeroTitle: 'Convert YouTube Videos to MP3',
     converterHeroDesc: 'Paste any YouTube link or search directly below to create high-quality MP3s that keep playing when your phone screen is off.',

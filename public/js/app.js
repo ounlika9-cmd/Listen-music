@@ -43,13 +43,8 @@ const state = {
   autoAiTimerId: null,
   parsedLyrics: { synced: false, lines: [] },
   activeLyricIndex: -1,
-  activeTab: 'library',
   activeFilter: 'all',
   searchQuery: '',
-  selectedBitrate: 64,
-  previewedUrl: null,
-  previewedMeta: null,
-  jobs: new Map(),
   health: null,
   deferredInstallPrompt: null,
   isSeeking: false,
@@ -65,11 +60,7 @@ const els = {
 
   views: {
     library: document.getElementById('view-library'),
-    convert: document.getElementById('view-convert'),
   },
-  navBtns: document.querySelectorAll('.nav-btn'),
-  navLibraryText: document.getElementById('nav-library-text'),
-  navConvertText: document.getElementById('nav-convert-text'),
 
   librarySearch: document.getElementById('library-search'),
   filterStrip: document.getElementById('filter-strip'),
@@ -84,32 +75,6 @@ const els = {
   libraryEmpty: document.getElementById('library-empty'),
   emptyTitle: document.getElementById('empty-title'),
   emptyDesc: document.getElementById('empty-desc'),
-  emptyGoConvert: document.getElementById('empty-go-convert'),
-
-  converterHeroTitle: document.getElementById('converter-hero-title'),
-  converterHeroDesc: document.getElementById('converter-hero-desc'),
-  ytConvertForm: document.getElementById('yt-convert-form'),
-  ytUrlLabel: document.getElementById('yt-url-label'),
-  ytUrlInput: document.getElementById('yt-url-input'),
-  ytPasteBtn: document.getElementById('yt-paste-btn'),
-  ytPreviewBtn: document.getElementById('yt-preview-btn'),
-  qualityLabel: document.getElementById('quality-label'),
-  qualityChips: document.querySelectorAll('.quality-pills .chip'),
-  ytPreviewCard: document.getElementById('yt-preview-card'),
-  ytPreviewThumb: document.getElementById('yt-preview-thumb'),
-  ytCustomTitle: document.getElementById('yt-custom-title'),
-  ytCustomArtist: document.getElementById('yt-custom-artist'),
-  ytPreviewDuration: document.getElementById('yt-preview-duration'),
-  titleInputLabel: document.getElementById('title-input-label'),
-  artistInputLabel: document.getElementById('artist-input-label'),
-  ytSubmitBtn: document.getElementById('yt-submit-btn'),
-  convertBtnText: document.getElementById('convert-btn-text'),
-  jobsContainer: document.getElementById('jobs-container'),
-  ytSearchForm: document.getElementById('yt-search-form'),
-  ytSearchLabel: document.getElementById('yt-search-label'),
-  ytSearchInput: document.getElementById('yt-search-input'),
-  ytSearchBtn: document.getElementById('yt-search-btn'),
-  ytSearchResults: document.getElementById('yt-search-results'),
 
   installPwaBtn: document.getElementById('install-pwa-btn'),
 
@@ -410,27 +375,9 @@ function applyLanguage() {
   els.appSubtitle.textContent = t('appSubtitle');
   els.bgReadyText.textContent = t('bgReadyBadge');
 
-  els.navLibraryText.textContent = t('tabLibrary');
-  els.navConvertText.textContent = t('tabConvert');
-
   els.librarySearch.placeholder = t('searchPlaceholder');
   els.emptyTitle.textContent = t('emptyLibraryTitle');
   els.emptyDesc.textContent = t('emptyLibraryDesc');
-  els.emptyGoConvert.textContent = t('goToConverter');
-
-  els.converterHeroTitle.textContent = t('converterHeroTitle');
-  els.converterHeroDesc.textContent = t('converterHeroDesc');
-  els.ytUrlLabel.textContent = t('ytUrlLabel');
-  els.ytUrlInput.placeholder = t('ytUrlPlaceholder');
-  els.ytPasteBtn.textContent = t('pasteBtn');
-  els.ytPreviewBtn.textContent = t('fetchInfoBtn');
-  els.qualityLabel.textContent = t('qualityLabel');
-  els.titleInputLabel.textContent = t('titleInputLabel');
-  els.artistInputLabel.textContent = t('artistInputLabel');
-  els.convertBtnText.textContent = t('convertBtn');
-  els.ytSearchLabel.textContent = t('ytSearchLabel');
-  els.ytSearchInput.placeholder = t('ytSearchPlaceholder');
-  els.ytSearchBtn.textContent = t('ytSearchBtn');
 
   if (els.installPwaBtn) {
     els.installPwaBtn.textContent = t('installPwaBtn');
@@ -463,18 +410,7 @@ function applyLanguage() {
   renderOfflineBanner();
   renderTracks();
   renderLyrics();
-  renderJobs();
   updateRuntimeUI();
-}
-
-function switchTab(tab) {
-  state.activeTab = tab;
-  for (const [name, view] of Object.entries(els.views)) {
-    view.classList.toggle('active', name === tab);
-  }
-  for (const btn of els.navBtns) {
-    btn.classList.toggle('active', btn.dataset.tab === tab);
-  }
 }
 
 const AUTO_SYNC_ALL_LIMIT = 200;
@@ -622,8 +558,7 @@ async function syncAllTracksOffline(targetTracks = state.tracks) {
 
   const worker = async () => {
     while (cursor < missing.length) {
-      if (navigator.onLine === false || hasActiveConversion()) {
-        if (hasActiveConversion()) state.needsOfflineResync = true;
+      if (navigator.onLine === false) {
         break;
       }
       const track = missing[cursor];
@@ -1292,363 +1227,6 @@ function openSleepModal() {
   openModal(t('sleepTimer'), buttons);
 }
 
-/* YOUTUBE CONVERTER & SEARCH */
-async function handlePreviewUrl() {
-  const url = els.ytUrlInput.value.trim();
-  if (!url) return;
-  els.ytPreviewBtn.disabled = true;
-  try {
-    const { info } = await apiJson('/api/youtube/info', {
-      method: 'POST',
-      body: JSON.stringify({ url }),
-    });
-    state.previewedUrl = info.url;
-    state.previewedMeta = {
-      url: info.url,
-      duration: info.duration || 0,
-      thumbnail: info.thumbnail || '',
-    };
-    els.ytPreviewThumb.src = info.thumbnail;
-    els.ytCustomTitle.value = info.title;
-    els.ytCustomArtist.value = info.artist;
-    els.ytPreviewDuration.textContent = formatDuration(info.duration);
-    els.ytPreviewCard.classList.remove('hidden');
-  } catch (err) {
-    showToast(err.message || t('toastInvalidUrl'));
-  } finally {
-    els.ytPreviewBtn.disabled = false;
-  }
-}
-
-function hasActiveConversion() {
-  for (const job of state.jobs.values()) {
-    if (job.status === 'queued' || job.status === 'running') {
-      return true;
-    }
-  }
-  return false;
-}
-
-async function startConversion({ url, title, artist, duration, thumbnail }) {
-  try {
-    const payload = {
-      url,
-      bitrate: state.selectedBitrate,
-      ...(title ? { title } : {}),
-      ...(artist ? { artist } : {}),
-      ...(duration ? { duration } : {}),
-      ...(thumbnail ? { thumbnail } : {}),
-    };
-
-    const { job } = await apiJson('/api/youtube/convert', {
-      method: 'POST',
-      body: JSON.stringify(payload),
-    });
-
-    state.jobs.set(job.id, job);
-    renderJobs();
-    subscribeToJob(job.id);
-  } catch (err) {
-    showToast(err.message || t('toastInvalidUrl'));
-  }
-}
-
-const handledCompletedJobs = new Set();
-
-function mergeJobState(nextJob) {
-  const prev = state.jobs.get(nextJob.id);
-  const merged = {
-    ...nextJob,
-    savingOffline: prev?.savingOffline || false,
-    savedOffline: prev?.savedOffline || (nextJob.track ? state.offlineIds.has(nextJob.track.id) : false),
-  };
-  state.jobs.set(merged.id, merged);
-  renderJobs();
-  return merged;
-}
-
-async function handleCompletedJob(job) {
-  if (handledCompletedJobs.has(job.id)) return;
-  handledCompletedJobs.add(job.id);
-
-  if (job.track) {
-    const idx = state.tracks.findIndex((tr) => tr.id === job.track.id);
-    if (idx !== -1) {
-      state.tracks[idx] = job.track;
-    } else {
-      state.tracks.unshift(job.track);
-    }
-    saveLibraryCache(state.tracks, state.playlists);
-
-    const trackedJob = state.jobs.get(job.id) || job;
-    trackedJob.savingOffline = true;
-    renderJobs();
-
-    try {
-      await saveTrackOffline(job.track);
-      state.offlineIds.add(job.track.id);
-      trackedJob.savingOffline = false;
-      trackedJob.savedOffline = true;
-      await refreshOfflineSummary();
-      renderFilters();
-      renderOfflineBanner();
-      renderTracks();
-      renderJobs();
-      showToast(t('toastConvertedOffline'));
-    } catch {
-      trackedJob.savingOffline = false;
-      renderJobs();
-      showToast(t('toastConverted'));
-    }
-  } else {
-    showToast(t('toastConverted'));
-  }
-
-  await refreshLibrary();
-  if (job.track && !state.tracks.some((tr) => tr.id === job.track.id)) {
-    state.tracks.unshift(job.track);
-    saveLibraryCache(state.tracks, state.playlists);
-    renderFilters();
-    renderOfflineBanner();
-    renderTracks();
-  }
-}
-
-function subscribeToJob(jobId) {
-  let stopped = false;
-  let source = null;
-  let pollTimer = null;
-  let pollInFlight = false;
-  let pollErrors = 0;
-
-  const stopMonitoring = () => {
-    stopped = true;
-    if (source) {
-      source.close();
-      source = null;
-    }
-    if (pollTimer) {
-      clearInterval(pollTimer);
-      pollTimer = null;
-    }
-  };
-
-  const processUpdate = async (rawJob) => {
-    if (stopped || !rawJob) return;
-    const job = mergeJobState(rawJob);
-    if (job.status === 'completed') {
-      stopMonitoring();
-      await handleCompletedJob(job);
-    } else if (job.status === 'failed') {
-      stopMonitoring();
-    }
-  };
-
-  const startPolling = () => {
-    if (stopped || pollTimer) return;
-    const pollOnce = async () => {
-      if (stopped || pollInFlight) return;
-      pollInFlight = true;
-      try {
-        const { job } = await apiJson(`/api/youtube/jobs/${encodeURIComponent(jobId)}`);
-        pollErrors = 0;
-        await processUpdate(job);
-      } catch {
-        pollErrors += 1;
-        if (pollErrors >= 8) {
-          stopMonitoring();
-        }
-      } finally {
-        pollInFlight = false;
-      }
-    };
-    pollOnce();
-    pollTimer = setInterval(pollOnce, 900);
-  };
-
-  const isLocalHost = location.hostname === 'localhost' || location.hostname === '127.0.0.1';
-  const preferPolling = !isLocalHost || state.health?.vercel || state.health?.converterRemote;
-
-  if (!preferPolling && typeof EventSource !== 'undefined') {
-    source = new EventSource(`/api/youtube/jobs/${encodeURIComponent(jobId)}/events`);
-    source.onmessage = (event) => {
-      try {
-        const job = JSON.parse(event.data);
-        processUpdate(job);
-      } catch {
-        // Ignore malformed frame
-      }
-    };
-    source.onerror = () => {
-      if (source) {
-        source.close();
-        source = null;
-      }
-      startPolling();
-    };
-  } else {
-    startPolling();
-  }
-}
-
-function renderJobs() {
-  els.jobsContainer.innerHTML = '';
-  const jobs = [...state.jobs.values()].reverse();
-  for (const job of jobs) {
-    const stageText = t(`stage_${job.stage}`) || job.message;
-    const isSavedOffline = Boolean(
-      job.savedOffline || (job.track && state.offlineIds.has(job.track.id))
-    );
-    const statusChildren = [
-      el('div', {
-        style: 'font-size:0.78rem;color:#98a2b3;margin-top:6px;',
-        textContent: job.status === 'failed' ? job.error || stageText : stageText,
-      }),
-    ];
-
-    if (job.status === 'completed' && job.track) {
-      if (job.savingOffline) {
-        statusChildren.push(
-          el('div', {
-            style: 'font-size:0.78rem;color:#fbbf24;margin-top:4px;',
-            textContent: t('savingOfflineNow'),
-          })
-        );
-      } else if (isSavedOffline) {
-        statusChildren.push(
-          el('div', {
-            style: 'font-size:0.78rem;color:#34d399;font-weight:600;margin-top:4px;',
-            textContent: t('addedToOffline'),
-          })
-        );
-      }
-    }
-
-    const card = el('div', { className: 'job-card' }, [
-      el('div', { className: 'job-head' }, [
-        el('strong', { textContent: job.track?.title || stageText }),
-        el('span', { className: 'job-percent', textContent: `${job.percent || 0}%` }),
-      ]),
-      el('div', { className: 'progress-bar' }, [
-        el('div', {
-          className: 'progress-fill',
-          style: `width: ${Math.max(3, job.percent || 0)}%`,
-        }),
-      ]),
-      ...statusChildren,
-    ]);
-
-    const actions = el('div', { className: 'job-actions' });
-    if (job.status === 'running' || job.status === 'queued') {
-      actions.appendChild(
-        el('button', {
-          type: 'button',
-          className: 'btn btn-ghost',
-          textContent: t('cancelBtn'),
-          onClick: async () => {
-            await apiJson(`/api/youtube/jobs/${encodeURIComponent(job.id)}/cancel`, {
-              method: 'POST',
-            });
-          },
-        })
-      );
-    } else if (job.status === 'completed' && job.track) {
-      actions.appendChild(
-        el('button', {
-          type: 'button',
-          className: 'btn btn-primary',
-          textContent: t('playNow'),
-          onClick: () => {
-            player.setQueue(state.tracks, job.track.id);
-            openNowPlayingSheet();
-          },
-        })
-      );
-      actions.appendChild(
-        el('button', {
-          type: 'button',
-          className: 'btn btn-secondary',
-          textContent: t('openOfflinePlaylistBtn'),
-          onClick: () => {
-            state.activeFilter = 'offline';
-            renderFilters();
-            renderTracks();
-            switchTab('library');
-          },
-        })
-      );
-      actions.appendChild(
-        el('a', {
-          className: 'btn btn-ghost',
-          href: `/api/stream/${encodeURIComponent(job.track.id)}?download=1`,
-          download: `${job.track.title}.mp3`,
-          textContent: t('downloadMp3'),
-          style: 'text-decoration:none;',
-        })
-      );
-    }
-
-    if (actions.children.length > 0) {
-      card.appendChild(actions);
-    }
-    els.jobsContainer.appendChild(card);
-  }
-}
-
-async function handleYouTubeSearch(e) {
-  e.preventDefault();
-  const q = els.ytSearchInput.value.trim();
-  if (!q) return;
-  els.ytSearchBtn.disabled = true;
-  els.ytSearchResults.innerHTML = '<div style="color:#98a2b3;font-size:0.85rem;">Loading...</div>';
-
-  try {
-    const { results } = await apiJson(`/api/youtube/search?q=${encodeURIComponent(q)}`);
-    els.ytSearchResults.innerHTML = '';
-    if (!results || results.length === 0) {
-      els.ytSearchResults.appendChild(
-        el('div', { style: 'color:#98a2b3;font-size:0.85rem;', textContent: t('ytSearchEmpty') })
-      );
-      return;
-    }
-
-    for (const item of results) {
-      const card = el('div', { className: 'yt-result-card' }, [
-        el('div', { className: 'yt-result-thumb' }, [
-          el('img', { src: item.thumbnail, alt: item.title, loading: 'lazy' }),
-          el('span', { className: 'yt-result-dur', textContent: formatDuration(item.duration) }),
-        ]),
-        el('div', { className: 'yt-result-body' }, [
-          el('div', { className: 'yt-result-title', textContent: item.title }),
-          el('div', { className: 'yt-result-artist', textContent: item.artist }),
-          el('button', {
-            type: 'button',
-            className: 'btn btn-primary',
-            textContent: t('quickConvertBtn'),
-            onClick: () => {
-              els.ytUrlInput.value = item.url;
-              startConversion({
-                url: item.url,
-                title: item.title,
-                artist: item.artist,
-                duration: item.duration,
-                thumbnail: item.thumbnail,
-              });
-              window.scrollTo({ top: 0, behavior: 'smooth' });
-            },
-          }),
-        ]),
-      ]);
-      els.ytSearchResults.appendChild(card);
-    }
-  } catch (err) {
-    els.ytSearchResults.innerHTML = '';
-    showToast(err.message);
-  } finally {
-    els.ytSearchBtn.disabled = false;
-  }
-}
-
 /* RUNTIME HEALTH & PWA INSTALL */
 async function refreshHealth() {
   try {
@@ -1660,31 +1238,10 @@ async function refreshHealth() {
 }
 
 function updateRuntimeUI() {
-  const health = state.health;
   const isStandalone =
     window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone === true;
   if (els.installPwaBtn) {
     els.installPwaBtn.classList.toggle('hidden', isStandalone || !state.deferredInstallPrompt);
-  }
-
-  const existingBanner = document.getElementById('vercel-converter-banner');
-  if (health && !health.converterSupported) {
-    const noticeText = health.converterRemote
-      ? t('remoteConverterWaking')
-      : t('vercelConverterNotice');
-    if (!existingBanner) {
-      const banner = el('div', {
-        id: 'vercel-converter-banner',
-        className: 'job-card',
-        style: 'margin-bottom:14px;border-color:rgba(245,158,11,0.45);color:#fcd34d;font-size:0.84rem;',
-        textContent: noticeText,
-      });
-      els.views.convert.insertBefore(banner, els.views.convert.firstChild);
-    } else {
-      existingBanner.textContent = noticeText;
-    }
-  } else if (existingBanner) {
-    existingBanner.remove();
   }
 }
 
@@ -2272,10 +1829,6 @@ function bindEvents() {
     applyLanguage();
   });
 
-  for (const btn of els.navBtns) {
-    btn.addEventListener('click', () => switchTab(btn.dataset.tab));
-  }
-
   els.offlineSyncBtn.addEventListener('click', () => {
     const isFilteredView =
       (state.activeFilter !== 'all' &&
@@ -2294,52 +1847,11 @@ function bindEvents() {
     renderOfflineBanner();
   });
 
-  els.emptyGoConvert.addEventListener('click', () => switchTab('convert'));
-
   els.librarySearch.addEventListener('input', (e) => {
     state.searchQuery = e.target.value;
     renderOfflineBanner();
     renderTracks();
   });
-
-  els.ytPasteBtn.addEventListener('click', async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      if (text) {
-        els.ytUrlInput.value = text.trim();
-        handlePreviewUrl();
-      }
-    } catch {
-      els.ytUrlInput.focus();
-    }
-  });
-
-  els.ytPreviewBtn.addEventListener('click', handlePreviewUrl);
-
-  for (const chip of els.qualityChips) {
-    chip.addEventListener('click', () => {
-      state.selectedBitrate = Number(chip.dataset.bitrate) || 64;
-      for (const c of els.qualityChips) {
-        c.classList.toggle('active', c === chip);
-      }
-    });
-  }
-
-  els.ytConvertForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const url = els.ytUrlInput.value.trim();
-    if (!url) return;
-    const useCustom = state.previewedUrl && !els.ytPreviewCard.classList.contains('hidden');
-    await startConversion({
-      url,
-      title: useCustom ? els.ytCustomTitle.value.trim() : undefined,
-      artist: useCustom ? els.ytCustomArtist.value.trim() : undefined,
-      duration: useCustom ? state.previewedMeta?.duration : undefined,
-      thumbnail: useCustom ? state.previewedMeta?.thumbnail : undefined,
-    });
-  });
-
-  els.ytSearchForm.addEventListener('submit', handleYouTubeSearch);
 
   els.miniOpenSheet.addEventListener('click', openNowPlayingSheet);
   els.miniLyricsBtn?.addEventListener('click', () => {
