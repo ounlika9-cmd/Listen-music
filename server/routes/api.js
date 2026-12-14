@@ -45,6 +45,7 @@ import {
   searchYouTube,
 } from '../youtubeService.js';
 import { findLyricsForTrack } from '../lyricsService.js';
+import { getAnalyticsSummary, recordVisitorPing } from '../analyticsStore.js';
 
 const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.webm', '.opus']);
 
@@ -185,6 +186,31 @@ export function createApiRouter() {
       return;
     }
     res.json({ ok: true, passcodeRequired: true });
+  });
+
+  router.post('/analytics/ping', async (req, res) => {
+    try {
+      const result = await recordVisitorPing({
+        visitorId: req.body?.visitorId,
+        event: req.body?.event,
+        trackTitle: req.body?.trackTitle,
+        trackArtist: req.body?.trackArtist,
+        userAgent: req.get('user-agent') || '',
+      });
+      res.status(result.ok ? 200 : 400).json(result);
+    } catch (err) {
+      res.status(500).json({ ok: false, error: err.message || 'Analytics ping failed' });
+    }
+  });
+
+  router.get('/analytics/summary', requireWritePasscode, async (_req, res, next) => {
+    try {
+      const library = await readLibrary();
+      const summary = await getAnalyticsSummary(library.tracks);
+      res.json(summary);
+    } catch (err) {
+      next(err);
+    }
   });
 
   router.get('/health', async (req, res) => {

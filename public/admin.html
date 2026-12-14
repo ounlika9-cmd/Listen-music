@@ -84,7 +84,10 @@
       <main class="main-content admin-main">
         <!-- ADMIN TAB STRIP -->
         <nav class="filter-strip admin-tabs" aria-label="Admin Sections">
-          <button type="button" class="chip active" data-admin-tab="convert" id="tab-convert-btn">
+          <button type="button" class="chip active" data-admin-tab="analytics" id="tab-analytics-btn">
+            👥 អ្នកប្រើប្រាស់
+          </button>
+          <button type="button" class="chip" data-admin-tab="convert" id="tab-convert-btn">
             🎬 YouTube → MP3
           </button>
           <button type="button" class="chip" data-admin-tab="upload" id="tab-upload-btn">
@@ -101,8 +104,69 @@
           </button>
         </nav>
 
+        <!-- TAB 0: USER ANALYTICS -->
+        <section class="view active" id="admin-view-analytics" aria-label="User Analytics">
+          <div class="card" style="margin-bottom: 16px;">
+            <div class="admin-count-row" style="margin-bottom: 14px;">
+              <h2 class="admin-section-title" style="margin: 0;" id="analytics-hero-title">
+                👥 ស្ថិតិអ្នកប្រើប្រាស់កម្មវិធី
+              </h2>
+              <button type="button" class="btn btn-secondary" id="analytics-refresh-btn">
+                ↻ ធ្វើបច្ចុប្បន្នភាព
+              </button>
+            </div>
+
+            <div class="kpi-grid" id="analytics-kpi-grid">
+              <div class="kpi-card kpi-online">
+                <span class="kpi-label"><span class="pulse-dot"></span> កំពុងស្តាប់ឥឡូវ (Online)</span>
+                <strong class="kpi-value" id="kpi-online">0</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">📅 អ្នកប្រើថ្ងៃនេះ (Today)</span>
+                <strong class="kpi-value" id="kpi-today">0</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">📆 ៧ ថ្ងៃចុងក្រោយ</span>
+                <strong class="kpi-value" id="kpi-week">0</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">👥 អ្នកប្រើសរុបទាំងអស់</span>
+                <strong class="kpi-value" id="kpi-total">0</strong>
+              </div>
+              <div class="kpi-card">
+                <span class="kpi-label">🎵 ចំនួនចាក់ចម្រៀងសរុប</span>
+                <strong class="kpi-value" id="kpi-plays">0</strong>
+              </div>
+            </div>
+          </div>
+
+          <div class="analytics-two-col">
+            <div class="card">
+              <h3 class="admin-section-title" id="analytics-chart-title">📈 អ្នកប្រើប្រាស់ប្រចាំថ្ងៃ (៧ ថ្ងៃចុងក្រោយ)</h3>
+              <div class="bar-chart" id="analytics-daily-chart"></div>
+            </div>
+
+            <div class="card">
+              <h3 class="admin-section-title" id="analytics-device-title">📱 ប្រភេទឧបករណ៍អ្នកប្រើ</h3>
+              <div class="device-list" id="analytics-devices-list"></div>
+            </div>
+          </div>
+
+          <div class="analytics-two-col" style="margin-top: 16px;">
+            <div class="card">
+              <h3 class="admin-section-title" id="analytics-top-title">🔥 Top 10 បទដែលគេស្តាប់ច្រើនជាងគេ</h3>
+              <div class="admin-track-list" id="analytics-top-tracks"></div>
+            </div>
+
+            <div class="card">
+              <h3 class="admin-section-title" id="analytics-recent-title">🕒 អ្នកប្រើប្រាស់សកម្មថ្មីៗ</h3>
+              <div class="admin-track-list" id="analytics-recent-list"></div>
+            </div>
+          </div>
+        </section>
+
         <!-- TAB 1: YOUTUBE TO MP3 CONVERTER -->
-        <section class="view active" id="admin-view-convert" aria-label="YouTube Converter">
+        <section class="view" id="admin-view-convert" aria-label="YouTube Converter">
           <div id="converter-status-banner-slot"></div>
 
           <div class="card hero-converter">

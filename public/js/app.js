@@ -1923,7 +1923,50 @@ function bindEvents() {
       method: 'PATCH',
       body: JSON.stringify({ incrementPlayCount: true }),
     }).catch(() => {});
+    sendAnalyticsPing('play', tr);
   });
+}
+
+function getOrCreateVisitorId() {
+  const key = 'sorasound_visitor_id';
+  try {
+    let id = localStorage.getItem(key);
+    if (!id || id.length < 6) {
+      id =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().replace(/-/g, '')
+          : `v_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`;
+      localStorage.setItem(key, id);
+    }
+    return id;
+  } catch {
+    return `v_${Date.now().toString(36)}`;
+  }
+}
+
+function sendAnalyticsPing(event = 'visit', track = null) {
+  if (navigator.onLine === false) return;
+  const active = track || player.currentTrack;
+  const payload = {
+    visitorId: getOrCreateVisitorId(),
+    event,
+    ...(active ? { trackTitle: active.title || '', trackArtist: active.artist || '' } : {}),
+  };
+  fetch('/api/analytics/ping', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    keepalive: true,
+  }).catch(() => {});
+}
+
+function startAnalyticsHeartbeat() {
+  sendAnalyticsPing('visit');
+  setInterval(() => {
+    if (document.visibilityState === 'visible' || player.isPlaying) {
+      sendAnalyticsPing('heartbeat');
+    }
+  }, 120000);
 }
 
 async function init() {
@@ -1939,6 +1982,7 @@ async function init() {
   updateTransportSettingsUI();
   await refreshLibrary();
   await refreshHealth();
+  startAnalyticsHeartbeat();
 
   if ('serviceWorker' in navigator) {
     navigator.serviceWorker.register('/sw.js').catch(() => {});

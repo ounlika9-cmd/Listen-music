@@ -15,9 +15,10 @@ const state = {
   tracks: [],
   playlists: [],
   health: null,
+  analytics: null,
   auth: { passcodeRequired: false, unlocked: true },
   theme: normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY)),
-  activeTab: 'convert',
+  activeTab: 'analytics',
   selectedBitrate: 64,
   previewedUrl: null,
   previewedMeta: null,
@@ -38,12 +39,24 @@ const els = {
 
   tabBtns: document.querySelectorAll('[data-admin-tab]'),
   views: {
+    analytics: document.getElementById('admin-view-analytics'),
     convert: document.getElementById('admin-view-convert'),
     upload: document.getElementById('admin-view-upload'),
     tracks: document.getElementById('admin-view-tracks'),
     playlists: document.getElementById('admin-view-playlists'),
     status: document.getElementById('admin-view-status'),
   },
+
+  analyticsRefreshBtn: document.getElementById('analytics-refresh-btn'),
+  kpiOnline: document.getElementById('kpi-online'),
+  kpiToday: document.getElementById('kpi-today'),
+  kpiWeek: document.getElementById('kpi-week'),
+  kpiTotal: document.getElementById('kpi-total'),
+  kpiPlays: document.getElementById('kpi-plays'),
+  dailyChart: document.getElementById('analytics-daily-chart'),
+  devicesList: document.getElementById('analytics-devices-list'),
+  topTracksList: document.getElementById('analytics-top-tracks'),
+  recentVisitorsList: document.getElementById('analytics-recent-list'),
 
   converterBannerSlot: document.getElementById('converter-status-banner-slot'),
   ytConvertForm: document.getElementById('yt-convert-form'),
@@ -334,7 +347,166 @@ function applyLanguage() {
   renderTracks();
   renderPlaylists();
   renderStatus();
+  renderAnalytics();
   renderJobs();
+}
+
+async function refreshAnalytics() {
+  try {
+    state.analytics = await apiJson('/api/analytics/summary');
+    renderAnalytics();
+  } catch (err) {
+    // Ignore silently until unlocked
+  }
+}
+
+function formatTimeAgo(ts) {
+  const diffSec = Math.max(0, Math.floor((Date.now() - (Number(ts) || 0)) / 1000));
+  const km = i18n.lang === 'km';
+  if (diffSec < 60) return km ? 'មុននេះបន្តិច' : 'just now';
+  const min = Math.floor(diffSec / 60);
+  if (min < 60) return km ? `${min} នាទីមុន` : `${min}m ago`;
+  const hr = Math.floor(min / 60);
+  if (hr < 24) return km ? `${hr} ម៉ោងមុន` : `${hr}h ago`;
+  const day = Math.floor(hr / 24);
+  return km ? `${day} ថ្ងៃមុន` : `${day}d ago`;
+}
+
+function renderAnalytics() {
+  const a = state.analytics;
+  if (!a) return;
+  const km = i18n.lang === 'km';
+
+  if (els.kpiOnline) els.kpiOnline.textContent = String(a.onlineNow ?? 0);
+  if (els.kpiToday) els.kpiToday.textContent = String(a.todayUsers ?? 0);
+  if (els.kpiWeek) els.kpiWeek.textContent = String(a.weekUsers ?? 0);
+  if (els.kpiTotal) els.kpiTotal.textContent = String(a.totalUsers ?? 0);
+  if (els.kpiPlays) els.kpiPlays.textContent = String(a.totalPlays ?? 0);
+
+  if (els.dailyChart) {
+    els.dailyChart.innerHTML = '';
+    const days = Array.isArray(a.dailyChart) ? a.dailyChart : [];
+    const maxVal = Math.max(1, ...days.map((d) => d.count || 0));
+    for (const d of days) {
+      const pct = Math.max(4, Math.round(((d.count || 0) / maxVal) * 100));
+      els.dailyChart.appendChild(
+        el('div', { className: 'bar-col' }, [
+          el('span', { className: 'bar-val', textContent: String(d.count || 0) }),
+          el('div', { className: 'bar-track' }, [
+            el('div', { className: 'bar-fill', style: `height:${pct}%` }),
+          ]),
+          el('span', { className: 'bar-label', textContent: d.label }),
+        ])
+      );
+    }
+  }
+
+  if (els.devicesList) {
+    els.devicesList.innerHTML = '';
+    const d = a.devices || { android: 0, ios: 0, desktop: 0, other: 0 };
+    const total = Math.max(1, (d.android || 0) + (d.ios || 0) + (d.desktop || 0) + (d.other || 0));
+    const rows = [
+      { label: '🤖 Android', count: d.android || 0 },
+      { label: '🍎 iPhone / iPad (iOS)', count: d.ios || 0 },
+      { label: km ? '💻 កុំព្យូទ័រ (Desktop)' : '💻 Desktop', count: d.desktop || 0 },
+      { label: km ? '🌐 ផ្សេងៗ' : '🌐 Other', count: d.other || 0 },
+    ];
+    for (const r of rows) {
+      const pct = Math.round((r.count / total) * 100);
+      els.devicesList.appendChild(
+        el('div', { className: 'device-row' }, [
+          el('div', { className: 'admin-pool-head' }, [
+            el('strong', { textContent: r.label }),
+            el('span', { textContent: `${r.count} (${pct}%)` }),
+          ]),
+          el('div', { className: 'progress-bar' }, [
+            el('div', { className: 'progress-fill', style: `width:${pct}%` }),
+          ]),
+        ])
+      );
+    }
+  }
+
+  if (els.topTracksList) {
+    els.topTracksList.innerHTML = '';
+    const top = Array.isArray(a.topTracks) ? a.topTracks : [];
+    if (top.length === 0) {
+      els.topTracksList.appendChild(
+        el('div', {
+          className: 'admin-status-note',
+          textContent: km ? 'មិនទាន់មានទិន្នន័យចាក់ចម្រៀងនៅឡើយទេ' : 'No play data yet',
+        })
+      );
+    } else {
+      top.forEach((tr, idx) => {
+        els.topTracksList.appendChild(
+          el('div', { className: 'admin-track-row' }, [
+            el('div', { className: 'admin-track-left' }, [
+              el('span', { className: 'rank-badge', textContent: `#${idx + 1}` }),
+              el('img', {
+                src: tr.coverUrl,
+                alt: tr.title,
+                loading: 'lazy',
+                onError: (e) => {
+                  if (!e.target.dataset.fb) {
+                    e.target.dataset.fb = '1';
+                    e.target.src = '/icons/icon-192.png';
+                  }
+                },
+              }),
+              el('div', { className: 'admin-track-meta' }, [
+                el('strong', { textContent: tr.title }),
+                el('span', { textContent: tr.artist || '—' }),
+              ]),
+            ]),
+            el('span', {
+              className: 'admin-count-pill',
+              textContent: `▶ ${tr.playCount}`,
+            }),
+          ])
+        );
+      });
+    }
+  }
+
+  if (els.recentVisitorsList) {
+    els.recentVisitorsList.innerHTML = '';
+    const rec = Array.isArray(a.recentVisitors) ? a.recentVisitors : [];
+    if (rec.length === 0) {
+      els.recentVisitorsList.appendChild(
+        el('div', {
+          className: 'admin-status-note',
+          textContent: km
+            ? 'មិនទាន់មានអ្នកចូលប្រើទេ — ពេលអ្នកស្តាប់បើកលីង / ប្រព័ន្ធនឹងបង្ហាញភ្លាម'
+            : 'No visitors recorded yet. Data appears as soon as listeners open /.',
+        })
+      );
+    } else {
+      const iconMap = { android: '🤖', ios: '🍎', desktop: '💻', other: '🌐' };
+      for (const v of rec) {
+        els.recentVisitorsList.appendChild(
+          el('div', { className: 'admin-track-row' }, [
+            el('div', { className: 'admin-track-meta' }, [
+              el('strong', {
+                textContent: `${v.online ? '🟢 ' : ''}${iconMap[v.device] || '📱'} ${v.device.toUpperCase()} · #${v.idShort}`,
+              }),
+              el('span', {
+                textContent: v.lastTrack
+                  ? `♪ ${v.lastTrack}`
+                  : km
+                  ? `ចូលមើល ${v.visits} ដង`
+                  : `${v.visits} visits`,
+              }),
+            ]),
+            el('span', {
+              className: 'admin-count-pill',
+              textContent: formatTimeAgo(v.lastSeen),
+            }),
+          ])
+        );
+      }
+    }
+  }
 }
 
 async function refreshAuthStatus() {
@@ -1070,6 +1242,10 @@ function bindEvents() {
 
   els.copyUserUrlBtn?.addEventListener('click', () => copyText(`${window.location.origin}/`));
   els.copyAdminUrlBtn?.addEventListener('click', () => copyText(`${window.location.origin}/admin`));
+  els.analyticsRefreshBtn?.addEventListener('click', async () => {
+    await refreshAnalytics();
+    showToast('✓');
+  });
 
   els.modalCloseBtn?.addEventListener('click', closeModal);
   els.modalBackdrop?.addEventListener('click', (e) => {
@@ -1081,7 +1257,12 @@ async function init() {
   applyTheme(state.theme, { persist: false });
   bindEvents();
   applyLanguage();
-  await Promise.all([refreshAuthStatus(), refreshLibrary(), refreshHealth()]);
+  await Promise.all([refreshAuthStatus(), refreshLibrary(), refreshHealth(), refreshAnalytics()]);
+  setInterval(() => {
+    if (state.activeTab === 'analytics' && document.visibilityState === 'visible') {
+      refreshAnalytics();
+    }
+  }, 30000);
 }
 
 init();

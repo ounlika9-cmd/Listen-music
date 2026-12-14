@@ -842,4 +842,42 @@ test('Listener root (/) hides converter UI while /admin serves full Admin Dashbo
   assert.ok(adminHtml.includes('id="admin-app"'), 'Admin view must render admin shell');
   assert.ok(adminHtml.includes('id="yt-convert-form"'), 'Admin view must include YouTube converter');
   assert.ok(adminHtml.includes('id="admin-upload-form"'), 'Admin view must include MP3 upload');
+  assert.ok(adminHtml.includes('id="admin-view-analytics"'), 'Admin view must include user analytics');
+});
+
+test('Visitor analytics records unique devices, filters bots, and reports summary', async (t) => {
+  const { createApp } = await import('../server/index.js');
+  const app = await createApp();
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  t.after(() => server.close());
+
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const ping = (visitorId, ua, extra = {}) =>
+    fetch(`${base}/api/analytics/ping`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'User-Agent': ua },
+      body: JSON.stringify({ visitorId, event: 'visit', ...extra }),
+    });
+
+  assert.equal((await ping('user_android_01', 'Mozilla/5.0 (Linux; Android 14)')).status, 200);
+  assert.equal((await ping('user_ios_02', 'Mozilla/5.0 (iPhone; CPU iPhone OS 17_0)')).status, 200);
+  assert.equal((await ping('user_pc_03', 'Mozilla/5.0 (Windows NT 10.0; Win64; x64)', { event: 'play', trackTitle: 'មាន់ស្រែ', trackArtist: 'រ៉ាប៊ី' })).status, 200);
+  // Duplicate visitor should not inflate unique user count
+  assert.equal((await ping('user_android_01', 'Mozilla/5.0 (Linux; Android 14)', { event: 'heartbeat' })).status, 200);
+  // Bot should be ignored
+  const botRes = await (await ping('bot_001', 'Googlebot/2.1')).json();
+  assert.equal(botRes.ignored, true);
+
+  const summaryRes = await fetch(`${base}/api/analytics/summary`);
+  assert.equal(summaryRes.status, 200);
+  const s = await summaryRes.json();
+  assert.ok(s.totalUsers >= 3, `Expected >= 3 totalUsers, got ${s.totalUsers}`);
+  assert.ok(s.onlineNow >= 3, `Expected >= 3 onlineNow, got ${s.onlineNow}`);
+  assert.ok(s.todayUsers >= 3, `Expected >= 3 todayUsers, got ${s.todayUsers}`);
+  assert.ok(s.devices.android >= 1);
+  assert.ok(s.devices.ios >= 1);
+  assert.ok(s.devices.desktop >= 1);
+  assert.equal(s.dailyChart.length, 7);
 });
