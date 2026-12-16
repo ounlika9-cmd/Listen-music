@@ -10,7 +10,6 @@ import {
 } from './offlineStore.js';
 import { BackgroundAudioEngine } from './player.js';
 import {
-  computeBeatReactiveFrame,
   getTrackReleaseMeta,
   interleaveByArtist,
   normalizeFilterOrder,
@@ -66,7 +65,6 @@ const state = {
   filterOrder: loadSavedFilterOrder(),
   theme: normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY)),
   showLyrics: localStorage.getItem('sorasound_show_lyrics') !== 'false',
-  beatLights: localStorage.getItem('sorasound_beat_lights') !== 'false',
   autoAiLyrics: localStorage.getItem('sorasound_auto_ai_lyrics') !== 'false',
   aiLyricsTrackId: null,
   autoAiAttempted: new Set(),
@@ -160,8 +158,6 @@ const els = {
   karaokeCutLabel: document.getElementById('karaoke-cut-label'),
   karaokeCutSlider: document.getElementById('karaoke-cut-slider'),
   karaokeCutValue: document.getElementById('karaoke-cut-value'),
-  beatLightsBtn: document.getElementById('beat-lights-btn'),
-  sheetVisualizer: document.getElementById('sheet-visualizer'),
   lyricsToggleBtn: document.getElementById('lyrics-toggle-btn'),
   lyricsPanel: document.getElementById('lyrics-panel'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
@@ -552,276 +548,6 @@ const snowfall = (() => {
   return { start, stop };
 })();
 
-const beatLights = (() => {
-  const BAR_COUNT = 72;
-  let rafId = null;
-  let smoothBass = 0;
-  let smoothEnergy = 0;
-  let ringRotation = 0;
-  let shockwavePhase = 0;
-  let lastBass = 0;
-  const smoothBars = new Float32Array(BAR_COUNT);
-  const peakCaps = new Float32Array(BAR_COUNT);
-  let lastCanvasW = 0;
-  let lastCanvasH = 0;
-
-  function clearCssVars() {
-    document.body.classList.remove('beat-lights-active');
-    const root = document.documentElement.style;
-    root.setProperty('--beat-energy', '0');
-    root.setProperty('--beat-bass', '0');
-    smoothBass = 0;
-    smoothEnergy = 0;
-    smoothBars.fill(0);
-    peakCaps.fill(0);
-    clearVisualizerCanvas();
-  }
-
-  function clearVisualizerCanvas() {
-    const canvas = els.sheetVisualizer;
-    if (!canvas) return;
-    const ctx = canvas.getContext('2d');
-    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
-  }
-
-  function drawVisualizer(frame) {
-    const canvas = els.sheetVisualizer;
-    if (!canvas || !els.nowPlayingSheet.classList.contains('open')) return;
-    const rect = canvas.getBoundingClientRect();
-    if (rect.width < 20 || rect.height < 20) return;
-
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.round(rect.width);
-    const h = Math.round(rect.height);
-    if (w !== lastCanvasW || h !== lastCanvasH) {
-      lastCanvasW = w;
-      lastCanvasH = h;
-      canvas.width = Math.round(w * dpr);
-      canvas.height = Math.round(h * dpr);
-    }
-
-    const ctx = canvas.getContext('2d');
-    if (!ctx) return;
-    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    ctx.clearRect(0, 0, w, h);
-
-    const cx = w / 2;
-    const cy = h / 2;
-    const minSide = Math.min(w, h);
-    const isLight = getThemeById(state.theme).mode === 'light';
-
-    // Match the circular `.artwork-wrap` (55% diameter -> 27.5% radius) plus live bass pulse
-    const discRadius = minSide * 0.275 * (1 + smoothBass * 0.075);
-    const innerR = discRadius + 4;
-    const maxRayLen = Math.max(24, minSide * 0.485 - innerR);
-
-    // Advance smooth rainbow rotation + trigger shockwave ring on bass peaks
-    ringRotation = (ringRotation + 0.008 + smoothBass * 0.014) % (Math.PI * 2);
-    if (frame.bass - lastBass > 0.14 && frame.bass > 0.56) {
-      shockwavePhase = 0.02;
-    }
-    lastBass = frame.bass;
-    if (shockwavePhase > 0) {
-      shockwavePhase += 0.032 + smoothBass * 0.022;
-      if (shockwavePhase >= 1) shockwavePhase = 0;
-    }
-
-    // 1) Large multi-color RGB radial bass bloom behind the circle
-    const auraGrad = ctx.createRadialGradient(
-      cx,
-      cy,
-      discRadius * 0.72,
-      cx,
-      cy,
-      innerR + maxRayLen * (0.95 + smoothBass * 0.18)
-    );
-    auraGrad.addColorStop(0, `hsla(${frame.hue1}, 100%, 54%, ${(isLight ? 0.36 : 0.48) * (0.55 + smoothBass * 0.65)})`);
-    auraGrad.addColorStop(0.45, `hsla(${frame.hue2}, 100%, 54%, ${(isLight ? 0.22 : 0.3) * (0.45 + smoothEnergy * 0.65)})`);
-    auraGrad.addColorStop(0.78, `hsla(${frame.hue3}, 98%, 55%, ${(isLight ? 0.1 : 0.15) * smoothEnergy})`);
-    auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
-    ctx.fillStyle = auraGrad;
-    ctx.beginPath();
-    ctx.arc(cx, cy, innerR + maxRayLen * 1.08, 0, Math.PI * 2);
-    ctx.fill();
-
-    // 2) Expanding RGB bass shockwave ring
-    if (shockwavePhase > 0) {
-      const waveR = innerR + shockwavePhase * maxRayLen * 1.05;
-      const waveAlpha = (1 - shockwavePhase) * (isLight ? 0.55 : 0.72);
-      ctx.save();
-      ctx.strokeStyle = `hsla(${(frame.hue1 + shockwavePhase * 140) % 360}, 100%, ${isLight ? 48 : 62}%, ${waveAlpha})`;
-      ctx.lineWidth = Math.max(1.2, (1 - shockwavePhase) * 4.2);
-      ctx.beginPath();
-      ctx.arc(cx, cy, waveR, 0, Math.PI * 2);
-      ctx.stroke();
-      ctx.restore();
-    }
-
-    // 3) 72 Bold 360-degree Full-Spectrum RGB Radial Rays shooting outward from the circle!
-    const halfCount = BAR_COUNT / 2;
-    const barWidth = Math.max(2.6, ((2 * Math.PI * innerR) / BAR_COUNT) * 0.56);
-    const binSourceCount = frame.bins.length;
-
-    ctx.lineCap = 'round';
-    for (let i = 0; i < BAR_COUNT; i += 1) {
-      // Symmetrical left/right mirror around the circle so bass booms cleanly all around 360 deg
-      const mirrorIdx = i < halfCount ? i : BAR_COUNT - 1 - i;
-      const srcIdx = Math.min(
-        binSourceCount - 1,
-        Math.floor((mirrorIdx / Math.max(1, halfCount - 1)) * (binSourceCount - 1))
-      );
-      const rawTarget = frame.bins[srcIdx] || 0.1;
-      // Amplify punch so rays flare out boldly on every beat!
-      const boosted = Math.min(1, rawTarget * (0.85 + smoothBass * 0.52));
-
-      smoothBars[i] += (boosted - smoothBars[i]) * (boosted > smoothBars[i] ? 0.56 : 0.18);
-      if (smoothBars[i] > peakCaps[i]) {
-        peakCaps[i] = smoothBars[i];
-      } else {
-        peakCaps[i] = Math.max(smoothBars[i], peakCaps[i] - 0.018);
-      }
-
-      const angle = (i / BAR_COUNT) * Math.PI * 2 - Math.PI / 2 + ringRotation;
-      const cos = Math.cos(angle);
-      const sin = Math.sin(angle);
-
-      const rayLen = Math.max(7, smoothBars[i] * maxRayLen * 0.96);
-      const x1 = cx + cos * innerR;
-      const y1 = cy + sin * innerR;
-      const x2 = cx + cos * (innerR + rayLen);
-      const y2 = cy + sin * (innerR + rayLen);
-
-      // True full 360-degree RGB rainbow around the ring!
-      const hue = (i * (360 / BAR_COUNT) + frame.hue1) % 360;
-      const hueTip = (hue + 38) % 360;
-      const sat = 98;
-      const lightBase = isLight ? 48 : 54;
-      const lightTip = isLight ? 54 : 66;
-
-      // Wide outer RGB neon glow stroke
-      ctx.strokeStyle = `hsla(${hue}, ${sat}%, ${lightBase}%, ${isLight ? 0.28 : 0.36})`;
-      ctx.lineWidth = barWidth * 2.1;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      // Crisp vivid RGB gradient bar
-      const rayGrad = ctx.createLinearGradient(x1, y1, x2, y2);
-      rayGrad.addColorStop(0, `hsla(${hue}, ${sat}%, ${lightBase}%, 0.98)`);
-      rayGrad.addColorStop(1, `hsla(${hueTip}, 100%, ${lightTip}%, 1)`);
-      ctx.strokeStyle = rayGrad;
-      ctx.lineWidth = barWidth;
-      ctx.beginPath();
-      ctx.moveTo(x1, y1);
-      ctx.lineTo(x2, y2);
-      ctx.stroke();
-
-      // Bright floating RGB peak spark dot orbiting outside the tip
-      const capR = innerR + Math.min(maxRayLen, peakCaps[i] * maxRayLen * 0.96 + 5.5);
-      const capX = cx + cos * capR;
-      const capY = cy + sin * capR;
-      ctx.fillStyle = `hsla(${hueTip}, 100%, ${isLight ? 46 : 78}%, 0.95)`;
-      ctx.beginPath();
-      ctx.arc(capX, capY, Math.max(1.5, barWidth * 0.42), 0, Math.PI * 2);
-      ctx.fill();
-    }
-
-    // 4) Crisp glowing full-RGB ring hugging the circular album cover edge
-    ctx.lineWidth = 3.2;
-    const segStep = (Math.PI * 2) / 36;
-    for (let s = 0; s < 36; s += 1) {
-      const a0 = s * segStep + ringRotation;
-      const a1 = a0 + segStep + 0.03;
-      const segHue = (s * 10 + frame.hue1) % 360;
-      ctx.strokeStyle = `hsla(${segHue}, 100%, ${isLight ? 50 : 62}%, 0.96)`;
-      ctx.beginPath();
-      ctx.arc(cx, cy, innerR - 1.5, a0, a1);
-      ctx.stroke();
-    }
-  }
-
-  function tick() {
-    document.body.classList.toggle('player-playing', player.isPlaying);
-    if (!state.beatLights || !player.isPlaying || document.hidden) {
-      rafId = null;
-      if (!state.beatLights || !player.isPlaying) {
-        clearCssVars();
-      }
-      return;
-    }
-
-    const fftData = player.getAudioFrequencyBands(36);
-    const frame = computeBeatReactiveFrame({
-      timeSec: player.currentTime,
-      track: player.currentTrack,
-      playbackRate: player.playbackRate,
-      binCount: 36,
-      fftData,
-    });
-
-    smoothBass += (frame.bass - smoothBass) * 0.44;
-    smoothEnergy += (frame.energy - smoothEnergy) * 0.34;
-
-    const root = document.documentElement.style;
-    root.setProperty('--beat-bass', smoothBass.toFixed(3));
-    root.setProperty('--beat-energy', smoothEnergy.toFixed(3));
-    root.setProperty('--beat-hue-1', String(frame.hue1));
-    root.setProperty('--beat-hue-2', String(frame.hue2));
-    root.setProperty('--beat-hue-3', String(frame.hue3));
-
-    if (!document.body.classList.contains('beat-lights-active')) {
-      document.body.classList.add('beat-lights-active');
-    }
-
-    drawVisualizer(frame);
-    rafId = requestAnimationFrame(tick);
-  }
-
-  function sync() {
-    document.body.classList.toggle('player-playing', player.isPlaying);
-    els.sheetVisualizer?.classList.toggle('hidden', !state.beatLights);
-    if (state.beatLights && player.isPlaying && !document.hidden) {
-      if (!rafId) {
-        rafId = requestAnimationFrame(tick);
-      }
-    } else {
-      if (rafId) {
-        cancelAnimationFrame(rafId);
-        rafId = null;
-      }
-      if (!state.beatLights || !player.isPlaying) {
-        clearCssVars();
-      }
-    }
-  }
-
-  document.addEventListener('visibilitychange', () => {
-    sync();
-  });
-
-  return { sync };
-})();
-
-function updateBeatLightsUI() {
-  if (els.beatLightsBtn) {
-    els.beatLightsBtn.classList.toggle('active', state.beatLights);
-    els.beatLightsBtn.textContent = state.beatLights ? t('beatLightsOn') : t('beatLightsOff');
-  }
-  beatLights.sync();
-}
-
-function setBeatLightsEnabled(enabled, { silent = false } = {}) {
-  state.beatLights = Boolean(enabled);
-  try {
-    localStorage.setItem('sorasound_beat_lights', String(state.beatLights));
-  } catch {}
-  updateBeatLightsUI();
-  if (!silent) {
-    showToast(state.beatLights ? t('beatLightsOnToast') : t('beatLightsOffToast'));
-  }
-}
-
 function applyTheme(themeId, { persist = true, notify = false } = {}) {
   const theme = getThemeById(themeId);
   state.theme = theme.id;
@@ -940,7 +666,6 @@ function applyLanguage() {
   if (els.karaokeModeGuide) els.karaokeModeGuide.textContent = t('karaokeModeGuide');
   if (els.karaokeBassBtn) els.karaokeBassBtn.textContent = t('karaokeBassBtn');
   if (els.karaokeCutLabel) els.karaokeCutLabel.textContent = t('karaokeCutLabel');
-  updateBeatLightsUI();
   updateLyricsVisibilityUI();
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
@@ -2285,6 +2010,7 @@ function updatePlayIcons() {
   const svg = player.isPlaying ? pausePath : playPath;
   els.miniPlayIcon.innerHTML = svg;
   els.sheetPlayIcon.innerHTML = svg;
+  document.body.classList.toggle('player-playing', player.isPlaying);
 }
 
 function updateNowPlayingUI() {
@@ -2330,7 +2056,6 @@ function updateLyricsVisibilityUI() {
 function setLyricsVisibility(visible, { silent = false } = {}) {
   state.showLyrics = Boolean(visible);
   localStorage.setItem('sorasound_show_lyrics', String(state.showLyrics));
-  updateBeatLightsUI();
   updateLyricsVisibilityUI();
   if (state.showLyrics) {
     renderLyrics();
@@ -2346,7 +2071,6 @@ function setLyricsVisibility(visible, { silent = false } = {}) {
 }
 
 function renderLyrics() {
-  updateBeatLightsUI();
   updateLyricsVisibilityUI();
   if (!els.lyricsBody) return;
   const track = player.currentTrack;
@@ -2848,7 +2572,6 @@ function openNowPlayingSheet() {
   els.nowPlayingSheet.classList.add('open');
   els.nowPlayingSheet.setAttribute('aria-hidden', 'false');
   renderQueue();
-  beatLights.sync();
   requestAnimationFrame(() => updateActiveLyricLine({ forceScroll: true }));
 }
 
@@ -2927,9 +2650,6 @@ function bindEvents() {
   });
   els.sheetOfflineBtn.addEventListener('click', () => {
     if (player.currentTrack) toggleOffline(player.currentTrack);
-  });
-  els.beatLightsBtn?.addEventListener('click', () => {
-    setBeatLightsEnabled(!state.beatLights);
   });
   els.lyricsToggleBtn?.addEventListener('click', () => {
     setLyricsVisibility(!state.showLyrics);
@@ -3020,7 +2740,7 @@ function bindEvents() {
   });
 
   player.addEventListener('trackchange', () => {
-    beatLights.sync();
+    document.body.classList.toggle('player-playing', player.isPlaying);
     if (document.hidden) {
       needsForegroundSync = true;
       return;
@@ -3032,7 +2752,7 @@ function bindEvents() {
     scheduleAutoAiLyrics();
   });
   player.addEventListener('statechange', () => {
-    beatLights.sync();
+    document.body.classList.toggle('player-playing', player.isPlaying);
     if (document.hidden) {
       needsForegroundSync = true;
       return;

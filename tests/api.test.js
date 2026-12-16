@@ -1350,37 +1350,3 @@ test('BackgroundAudioEngine handles offline 10-track queue, lock-screen pause/pl
     globalThis.indexedDB = prevGlobals.indexedDB;
   }
 });
-
-test('computeBeatReactiveFrame produces dynamic music-reactive hues, BPM adaptation, and FFT passthrough', async () => {
-  const { computeBeatReactiveFrame, estimateTrackBpm } = await import('../public/js/queueHelpers.js');
-
-  const danceTrack = { id: 'dance-1', title: 'បទញ៉ាក់ Remix 2026', artist: 'រ៉ាប៊ី' };
-  const classicTrack = { id: 'classic-1', title: 'ស្ទឹងសង្កែ', artist: 'ស៊ីន ស៊ីសាមុត' };
-  assert.ok(estimateTrackBpm(danceTrack) >= 124, 'Dance tracks should have energetic BPM >= 124');
-  assert.ok(estimateTrackBpm(classicTrack) <= 98, 'Classic tracks should have gentler BPM <= 98');
-
-  const f1 = computeBeatReactiveFrame({ timeSec: 0.0, track: danceTrack, binCount: 28 });
-  const f2 = computeBeatReactiveFrame({ timeSec: 1.75, track: danceTrack, binCount: 28 });
-  assert.equal(f1.bins.length, 28);
-  assert.equal(f1.liveFft, false);
-  assert.ok(f1.bass >= 0 && f1.bass <= 1);
-  assert.ok(f1.energy >= 0 && f1.energy <= 1);
-  assert.notEqual(f1.hue1, f2.hue1, 'Beat colors must shift dynamically as playback time advances');
-
-  // Live FFT mode passthrough
-  const fftFrame = computeBeatReactiveFrame({
-    timeSec: 5.0,
-    track: danceTrack,
-    binCount: 16,
-    fftData: {
-      bass: 0.9,
-      mid: 0.6,
-      high: 0.4,
-      energy: 0.72,
-      bins: new Array(16).fill(0.8),
-    },
-  });
-  assert.equal(fftFrame.liveFft, true);
-  assert.equal(fftFrame.bass, 0.9);
-  assert.equal(fftFrame.bins.length, 16);
-});

@@ -31,8 +31,6 @@ export class BackgroundAudioEngine extends EventTarget {
     this.karaokeBassNode = null;
     this.karaokePresenceNode = null;
     this.karaokeFallbackNodes = null;
-    this.karaokeAnalyser = null;
-    this.karaokeFreqBuf = null;
 
     this.queue = [];
     this.currentIndex = -1;
@@ -104,55 +102,6 @@ export class BackgroundAudioEngine extends EventTarget {
       return this.audio.duration;
     }
     return this.currentTrack?.duration || 0;
-  }
-
-  /**
-   * Returns real-time FFT frequency bands when the Karaoke Web Audio graph is active
-   * (without ever altering `mainAudio`'s native lock-screen/offline audio pipeline).
-   */
-  getAudioFrequencyBands(binCount = 28) {
-    if (!this.karaokeEnabled || !this.karaokeAnalyser || !this.isPlaying) {
-      return null;
-    }
-    try {
-      const analyser = this.karaokeAnalyser;
-      if (!this.karaokeFreqBuf || this.karaokeFreqBuf.length !== analyser.frequencyBinCount) {
-        this.karaokeFreqBuf = new Uint8Array(analyser.frequencyBinCount);
-      }
-      analyser.getByteFrequencyData(this.karaokeFreqBuf);
-      const data = this.karaokeFreqBuf;
-      const len = data.length;
-      if (len === 0) return null;
-
-      let bassSum = 0;
-      let midSum = 0;
-      let highSum = 0;
-      const bassEnd = Math.max(2, Math.floor(len * 0.14));
-      const midEnd = Math.max(bassEnd + 2, Math.floor(len * 0.5));
-
-      for (let i = 0; i < len; i += 1) {
-        const v = data[i] / 255;
-        if (i < bassEnd) bassSum += v;
-        else if (i < midEnd) midSum += v;
-        else highSum += v;
-      }
-
-      const bass = bassSum / bassEnd;
-      const mid = midSum / Math.max(1, midEnd - bassEnd);
-      const high = highSum / Math.max(1, len - midEnd);
-      const energy = Math.min(1, bass * 0.5 + mid * 0.35 + high * 0.15);
-
-      const safeBins = Math.max(8, Math.min(64, binCount));
-      const bins = new Array(safeBins);
-      const usableLen = Math.max(safeBins, Math.floor(len * 0.72));
-      for (let i = 0; i < safeBins; i += 1) {
-        const idx = Math.min(len - 1, Math.floor((i / safeBins) * usableLen));
-        bins[i] = data[idx] / 255;
-      }
-      return { bass, mid, high, energy, bins };
-    } catch {
-      return null;
-    }
   }
 
   setOfflineIds(ids) {
@@ -1320,15 +1269,9 @@ export class BackgroundAudioEngine extends EventTarget {
       const masterGain = this.karaokeCtx.createGain();
       masterGain.gain.value = 1.16;
 
-      const analyser = this.karaokeCtx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.76;
-      this.karaokeAnalyser = analyser;
-
       bassShelf.connect(presencePolish);
       presencePolish.connect(compressor);
       compressor.connect(masterGain);
-      masterGain.connect(analyser);
       masterGain.connect(this.karaokeCtx.destination);
 
       // Prefer Pro STFT Spectral AudioWorklet; gracefully fall back on browsers without AudioWorklet

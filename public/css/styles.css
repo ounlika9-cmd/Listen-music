@@ -32,11 +32,6 @@
   --orb-1: #f59e0b;
   --orb-2: #10b981;
   --orb-opacity: 0.24;
-  --beat-energy: 0;
-  --beat-bass: 0;
-  --beat-hue-1: 350;
-  --beat-hue-2: 42;
-  --beat-hue-3: 195;
   --shadow-soft: 0 10px 26px rgba(0, 0, 0, 0.35);
   --shadow-strong: 0 12px 30px rgba(0, 0, 0, 0.45);
   --danger: #ef4444;
@@ -491,137 +486,6 @@
   display: none;
 }
 
-/* MUSIC BEAT-REACTIVE COLORS & LIVE SPECTRUM VISUALIZER */
-.music-beat-aura {
-  position: absolute;
-  inset: -12%;
-  pointer-events: none;
-  opacity: 0;
-  transition: opacity 420ms ease;
-  background:
-    radial-gradient(
-      circle at 20% 25%,
-      hsla(var(--beat-hue-1), 95%, 56%, 0.42) 0%,
-      transparent 52%
-    ),
-    radial-gradient(
-      circle at 82% 72%,
-      hsla(var(--beat-hue-2), 95%, 54%, 0.38) 0%,
-      transparent 54%
-    ),
-    radial-gradient(
-      circle at 52% 92%,
-      hsla(var(--beat-hue-3), 92%, 56%, 0.34) 0%,
-      transparent 48%
-    );
-  filter: blur(42px);
-  transform: scale(calc(0.96 + var(--beat-bass) * 0.1));
-  will-change: transform, opacity;
-}
-
-body.beat-lights-active .music-beat-aura {
-  opacity: calc(0.28 + var(--beat-energy) * 0.62);
-}
-
-:root[data-theme='daylight'] body.beat-lights-active .music-beat-aura,
-:root[data-theme='christmas'] body.beat-lights-active .music-beat-aura {
-  opacity: calc(0.18 + var(--beat-energy) * 0.36);
-}
-
-body.beat-lights-active .orb-1 {
-  background: hsl(var(--beat-hue-1), 92%, 56%);
-  transform: scale(calc(1 + var(--beat-bass) * 0.16));
-  opacity: calc(var(--orb-opacity) + var(--beat-bass) * 0.22);
-}
-
-body.beat-lights-active .orb-2 {
-  background: hsl(var(--beat-hue-2), 92%, 54%);
-  transform: scale(calc(1 + var(--beat-energy) * 0.14));
-  opacity: calc(var(--orb-opacity) + var(--beat-energy) * 0.2);
-}
-
-body.beat-lights-active .mini-player {
-  border-color: hsla(var(--beat-hue-1), 92%, 56%, calc(0.32 + var(--beat-bass) * 0.55));
-  box-shadow:
-    0 10px 28px rgba(0, 0, 0, 0.22),
-    0 0 calc(14px + var(--beat-bass) * 26px) hsla(var(--beat-hue-1), 95%, 56%, calc(0.22 + var(--beat-bass) * 0.38)),
-    0 0 calc(10px + var(--beat-energy) * 20px) hsla(var(--beat-hue-2), 95%, 56%, calc(0.14 + var(--beat-energy) * 0.28));
-}
-
-body.beat-lights-active .mini-progress-fill {
-  background: linear-gradient(
-    90deg,
-    hsl(var(--beat-hue-1), 95%, 56%),
-    hsl(var(--beat-hue-2), 95%, 56%),
-    hsl(var(--beat-hue-3), 92%, 58%)
-  );
-  box-shadow: 0 0 12px hsla(var(--beat-hue-1), 95%, 58%, 0.75);
-}
-
-body.beat-lights-active .mini-info-btn img {
-  transform: scale(calc(1.02 + var(--beat-bass) * 0.1));
-  box-shadow:
-    0 0 0 2px hsla(var(--beat-hue-1), 98%, 55%, 0.85),
-    0 0 calc(10px + var(--beat-bass) * 18px) hsla(var(--beat-hue-2), 98%, 56%, 0.65);
-  transition: transform 80ms linear;
-}
-
-body.beat-lights-active .track-item.playing {
-  border-color: hsla(var(--beat-hue-1), 92%, 55%, calc(0.36 + var(--beat-bass) * 0.45));
-  box-shadow: 0 0 calc(10px + var(--beat-bass) * 20px) hsla(var(--beat-hue-1), 94%, 56%, calc(0.16 + var(--beat-bass) * 0.24));
-}
-
-body.beat-lights-active .track-item.playing .track-cover-wrap {
-  box-shadow:
-    0 0 0 2.5px hsla(var(--beat-hue-1), 98%, 55%, 0.9),
-    0 0 calc(10px + var(--beat-bass) * 18px) hsla(var(--beat-hue-2), 98%, 56%, 0.72);
-}
-
-body.beat-lights-active .now-playing-sheet::before {
-  content: '';
-  position: fixed;
-  inset: 0;
-  pointer-events: none;
-  z-index: 0;
-  background:
-    radial-gradient(
-      circle at 50% 25%,
-      hsla(var(--beat-hue-1), 96%, 55%, calc(0.22 + var(--beat-bass) * 0.34)) 0%,
-      hsla(var(--beat-hue-2), 96%, 54%, calc(0.12 + var(--beat-energy) * 0.22)) 34%,
-      hsla(var(--beat-hue-3), 94%, 56%, calc(0.06 + var(--beat-energy) * 0.12)) 54%,
-      transparent 72%
-    );
-}
-
-body.beat-lights-active .now-playing-sheet > * {
-  position: relative;
-  z-index: 1;
-}
-
-.artwork-stage {
-  position: relative;
-  width: min(92vw, 360px);
-  height: min(92vw, 360px);
-  margin: -6px auto -4px;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-shrink: 0;
-}
-
-.sheet-visualizer-ring {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  z-index: 1;
-}
-
-.sheet-visualizer-ring.hidden {
-  display: none;
-}
-
 @keyframes vinylDiscSpin {
   from {
     transform: scale(1.2) rotate(0deg);
@@ -629,17 +493,6 @@ body.beat-lights-active .now-playing-sheet > * {
   to {
     transform: scale(1.2) rotate(360deg);
   }
-}
-
-body.beat-lights-active .artwork-wrap {
-  transform: scale(calc(1 + var(--beat-bass) * 0.075));
-  border-color: hsla(var(--beat-hue-1), 98%, 58%, calc(0.65 + var(--beat-bass) * 0.35));
-  box-shadow:
-    0 12px 32px rgba(0, 0, 0, 0.28),
-    0 0 calc(22px + var(--beat-bass) * 52px) hsla(var(--beat-hue-1), 98%, 54%, calc(0.45 + var(--beat-bass) * 0.5)),
-    0 0 calc(18px + var(--beat-energy) * 42px) hsla(var(--beat-hue-2), 98%, 54%, calc(0.3 + var(--beat-energy) * 0.42)),
-    0 0 calc(12px + var(--beat-bass) * 30px) hsla(var(--beat-hue-3), 96%, 56%, calc(0.24 + var(--beat-bass) * 0.34));
-  transition: transform 65ms linear;
 }
 
 body.player-playing .artwork-wrap img {
@@ -651,32 +504,7 @@ body:not(.player-playing) .artwork-wrap img {
   animation-play-state: paused;
 }
 
-body.beat-lights-active .play-btn-xl {
-  background: linear-gradient(
-    135deg,
-    hsl(var(--beat-hue-1), 94%, 52%),
-    hsl(var(--beat-hue-2), 96%, 52%),
-    hsl(var(--beat-hue-3), 94%, 54%)
-  );
-  box-shadow:
-    0 8px 24px hsla(var(--beat-hue-1), 96%, 54%, calc(0.38 + var(--beat-bass) * 0.48)),
-    0 0 calc(12px + var(--beat-bass) * 24px) hsla(var(--beat-hue-2), 98%, 54%, 0.45);
-}
-
-.beat-lights-btn.active {
-  background: linear-gradient(135deg, rgba(239, 68, 68, 0.2), rgba(245, 158, 11, 0.22), rgba(16, 185, 129, 0.2));
-  border-color: rgba(var(--accent-rgb), 0.5);
-  color: var(--accent-soft);
-}
-
 @media (prefers-reduced-motion: reduce) {
-  body.beat-lights-active .artwork-wrap,
-  body.beat-lights-active .mini-info-btn img,
-  body.beat-lights-active .orb-1,
-  body.beat-lights-active .orb-2,
-  body.beat-lights-active .music-beat-aura {
-    transform: none;
-  }
   body.player-playing .artwork-wrap img,
   body:not(.player-playing) .artwork-wrap img {
     animation: none;
@@ -2167,16 +1995,16 @@ input {
 }
 
 .artwork-wrap {
-  position: relative;
-  z-index: 2;
-  width: 55%;
-  height: 55%;
+  width: min(82vw, 316px);
+  max-width: 316px;
   aspect-ratio: 1;
+  margin: 8px auto;
   border-radius: 50%;
   overflow: hidden;
   box-shadow: var(--shadow-strong);
   border: 3px solid var(--border-strong);
   background: var(--bg-surface);
+  flex-shrink: 0;
 }
 
 .artwork-wrap img {
