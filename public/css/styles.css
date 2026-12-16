@@ -559,14 +559,22 @@ body.beat-lights-active .mini-progress-fill {
 }
 
 body.beat-lights-active .mini-info-btn img {
-  transform: scale(calc(1 + var(--beat-bass) * 0.08));
-  box-shadow: 0 0 calc(8px + var(--beat-bass) * 14px) hsla(var(--beat-hue-1), 95%, 56%, 0.55);
+  transform: scale(calc(1.02 + var(--beat-bass) * 0.1));
+  box-shadow:
+    0 0 0 2px hsla(var(--beat-hue-1), 98%, 55%, 0.85),
+    0 0 calc(10px + var(--beat-bass) * 18px) hsla(var(--beat-hue-2), 98%, 56%, 0.65);
   transition: transform 80ms linear;
 }
 
 body.beat-lights-active .track-item.playing {
-  border-color: hsla(var(--beat-hue-1), 90%, 56%, calc(0.32 + var(--beat-bass) * 0.42));
-  box-shadow: 0 0 calc(8px + var(--beat-bass) * 18px) hsla(var(--beat-hue-1), 92%, 56%, calc(0.14 + var(--beat-bass) * 0.22));
+  border-color: hsla(var(--beat-hue-1), 92%, 55%, calc(0.36 + var(--beat-bass) * 0.45));
+  box-shadow: 0 0 calc(10px + var(--beat-bass) * 20px) hsla(var(--beat-hue-1), 94%, 56%, calc(0.16 + var(--beat-bass) * 0.24));
+}
+
+body.beat-lights-active .track-item.playing .track-cover-wrap {
+  box-shadow:
+    0 0 0 2.5px hsla(var(--beat-hue-1), 98%, 55%, 0.9),
+    0 0 calc(10px + var(--beat-bass) * 18px) hsla(var(--beat-hue-2), 98%, 56%, 0.72);
 }
 
 body.beat-lights-active .now-playing-sheet::before {
@@ -577,10 +585,11 @@ body.beat-lights-active .now-playing-sheet::before {
   z-index: 0;
   background:
     radial-gradient(
-      circle at 50% 24%,
-      hsla(var(--beat-hue-1), 95%, 56%, calc(0.18 + var(--beat-bass) * 0.28)) 0%,
-      hsla(var(--beat-hue-2), 95%, 54%, calc(0.08 + var(--beat-energy) * 0.16)) 36%,
-      transparent 68%
+      circle at 50% 25%,
+      hsla(var(--beat-hue-1), 96%, 55%, calc(0.22 + var(--beat-bass) * 0.34)) 0%,
+      hsla(var(--beat-hue-2), 96%, 54%, calc(0.12 + var(--beat-energy) * 0.22)) 34%,
+      hsla(var(--beat-hue-3), 94%, 56%, calc(0.06 + var(--beat-energy) * 0.12)) 54%,
+      transparent 72%
     );
 }
 
@@ -589,38 +598,69 @@ body.beat-lights-active .now-playing-sheet > * {
   z-index: 1;
 }
 
+.artwork-stage {
+  position: relative;
+  width: min(92vw, 360px);
+  height: min(92vw, 360px);
+  margin: -6px auto -4px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.sheet-visualizer-ring {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.sheet-visualizer-ring.hidden {
+  display: none;
+}
+
+@keyframes vinylDiscSpin {
+  from {
+    transform: scale(1.2) rotate(0deg);
+  }
+  to {
+    transform: scale(1.2) rotate(360deg);
+  }
+}
+
 body.beat-lights-active .artwork-wrap {
-  transform: scale(calc(1 + var(--beat-bass) * 0.036));
-  border-color: hsla(var(--beat-hue-1), 95%, 60%, calc(0.45 + var(--beat-bass) * 0.5));
+  transform: scale(calc(1 + var(--beat-bass) * 0.075));
+  border-color: hsla(var(--beat-hue-1), 98%, 58%, calc(0.65 + var(--beat-bass) * 0.35));
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.3),
-    0 0 calc(20px + var(--beat-bass) * 44px) hsla(var(--beat-hue-1), 95%, 56%, calc(0.32 + var(--beat-bass) * 0.48)),
-    0 0 calc(14px + var(--beat-energy) * 32px) hsla(var(--beat-hue-2), 95%, 56%, calc(0.2 + var(--beat-energy) * 0.34));
-  transition: transform 75ms linear;
+    0 12px 32px rgba(0, 0, 0, 0.28),
+    0 0 calc(22px + var(--beat-bass) * 52px) hsla(var(--beat-hue-1), 98%, 54%, calc(0.45 + var(--beat-bass) * 0.5)),
+    0 0 calc(18px + var(--beat-energy) * 42px) hsla(var(--beat-hue-2), 98%, 54%, calc(0.3 + var(--beat-energy) * 0.42)),
+    0 0 calc(12px + var(--beat-bass) * 30px) hsla(var(--beat-hue-3), 96%, 56%, calc(0.24 + var(--beat-bass) * 0.34));
+  transition: transform 65ms linear;
+}
+
+body.player-playing .artwork-wrap img {
+  animation: vinylDiscSpin 22s linear infinite;
+}
+
+body:not(.player-playing) .artwork-wrap img {
+  animation: vinylDiscSpin 22s linear infinite;
+  animation-play-state: paused;
 }
 
 body.beat-lights-active .play-btn-xl {
   background: linear-gradient(
     135deg,
-    hsl(var(--beat-hue-1), 90%, 54%),
-    hsl(var(--beat-hue-2), 92%, 52%)
+    hsl(var(--beat-hue-1), 94%, 52%),
+    hsl(var(--beat-hue-2), 96%, 52%),
+    hsl(var(--beat-hue-3), 94%, 54%)
   );
-  box-shadow: 0 8px 24px hsla(var(--beat-hue-1), 95%, 54%, calc(0.32 + var(--beat-bass) * 0.45));
-}
-
-.sheet-visualizer {
-  display: block;
-  width: 100%;
-  max-width: 340px;
-  height: 46px;
-  margin: -2px auto 2px;
-  border-radius: 12px;
-  pointer-events: none;
-  opacity: 0.94;
-}
-
-.sheet-visualizer.hidden {
-  display: none;
+  box-shadow:
+    0 8px 24px hsla(var(--beat-hue-1), 96%, 54%, calc(0.38 + var(--beat-bass) * 0.48)),
+    0 0 calc(12px + var(--beat-bass) * 24px) hsla(var(--beat-hue-2), 98%, 54%, 0.45);
 }
 
 .beat-lights-btn.active {
@@ -636,6 +676,10 @@ body.beat-lights-active .play-btn-xl {
   body.beat-lights-active .orb-2,
   body.beat-lights-active .music-beat-aura {
     transform: none;
+  }
+  body.player-playing .artwork-wrap img,
+  body:not(.player-playing) .artwork-wrap img {
+    animation: none;
   }
 }
 
@@ -1397,16 +1441,18 @@ input {
   position: relative;
   width: 52px;
   height: 52px;
-  border-radius: 11px;
+  border-radius: 50%;
   overflow: hidden;
   flex-shrink: 0;
   background: var(--bg-surface);
+  border: 1.5px solid var(--border-strong);
 }
 
 .track-cover-wrap img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transform: scale(1.18);
   display: block;
 }
 
@@ -1970,9 +2016,10 @@ input {
 .mini-info-btn img {
   width: 44px;
   height: 44px;
-  border-radius: 10px;
+  border-radius: 50%;
   object-fit: cover;
   flex-shrink: 0;
+  border: 1.5px solid var(--border-strong);
 }
 
 .mini-meta {
@@ -2120,20 +2167,24 @@ input {
 }
 
 .artwork-wrap {
-  width: 100%;
-  max-width: 320px;
+  position: relative;
+  z-index: 2;
+  width: 55%;
+  height: 55%;
   aspect-ratio: 1;
-  margin: 4px auto;
-  border-radius: 24px;
+  border-radius: 50%;
   overflow: hidden;
   box-shadow: var(--shadow-strong);
-  border: 1px solid var(--border-strong);
+  border: 3px solid var(--border-strong);
+  background: var(--bg-surface);
 }
 
 .artwork-wrap img {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transform: scale(1.2);
+  display: block;
 }
 
 .sheet-track-row {

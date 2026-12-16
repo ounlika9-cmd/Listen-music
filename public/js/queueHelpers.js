@@ -547,27 +547,27 @@ export function computeBeatReactiveFrame({
   // Musical phrase lift (verses calm -> chorus lifts)
   const phraseLift = 0.72 + 0.28 * Math.sin(beats * 0.196 + seed * Math.PI * 2);
 
-  // Kick punch decays exponentially on every beat, slightly stronger on downbeat (barPos 0 & 2)
-  const kickAccent = barPos === 0 ? 1.0 : barPos === 2 ? 0.92 : 0.78;
-  const kick = Math.exp(-beatPhase * 5.8) * kickAccent;
+  // Kick punch decays sharply on every beat for big, dramatic RGB radial flares
+  const kickAccent = barPos === 0 ? 1.0 : barPos === 2 ? 0.94 : 0.82;
+  const kick = Math.exp(-beatPhase * 4.8) * kickAccent;
 
   // Snare/clap hits on beats 2 & 4 (barPos 1 & 3) + vocal mid-range swell
-  const snareHit = barPos === 1 || barPos === 3 ? Math.exp(-beatPhase * 7.2) : 0.15 * Math.exp(-beatPhase * 6);
+  const snareHit = barPos === 1 || barPos === 3 ? Math.exp(-beatPhase * 5.6) : 0.2 * Math.exp(-beatPhase * 5);
   const vocalSwell = 0.5 + 0.5 * Math.sin(beats * 0.785 + seed * 9.4) * Math.cos(beats * 0.37 + 0.8);
 
   // Crisp hi-hat offbeat shimmer
-  const hat = Math.exp(-halfBeatPhase * 9.5) * 0.65 + 0.35 * (0.5 + 0.5 * Math.sin(beats * 3.14 + seed * 5));
+  const hat = Math.exp(-halfBeatPhase * 7.2) * 0.75 + 0.25 * (0.5 + 0.5 * Math.sin(beats * 3.14 + seed * 5));
 
-  const bass = Math.max(0.1, Math.min(1, (0.24 + kick * 0.76) * phraseLift));
-  const mid = Math.max(0.1, Math.min(1, (0.2 + snareHit * 0.45 + vocalSwell * 0.35) * phraseLift));
-  const high = Math.max(0.08, Math.min(1, (0.14 + hat * 0.68) * phraseLift));
-  const energy = Math.max(0.1, Math.min(1, bass * 0.48 + mid * 0.34 + high * 0.18));
+  const bass = Math.max(0.12, Math.min(1, (0.18 + kick * 0.88) * phraseLift));
+  const mid = Math.max(0.12, Math.min(1, (0.16 + snareHit * 0.56 + vocalSwell * 0.34) * phraseLift));
+  const high = Math.max(0.1, Math.min(1, (0.12 + hat * 0.78) * phraseLift));
+  const energy = Math.max(0.12, Math.min(1, bass * 0.52 + mid * 0.3 + high * 0.18));
 
-  // Smoothly cycling vibrant concert hues pushed slightly on each bass beat
-  const baseHue = (seed * 360 + beats * 7.5 + kick * 26) % 360;
+  // Smoothly cycling vibrant concert hues pushed strongly on each bass beat
+  const baseHue = (seed * 360 + beats * 10.5 + kick * 32) % 360;
   const hue1 = Math.round(baseHue);
-  const hue2 = Math.round((baseHue + 65 + mid * 40) % 360);
-  const hue3 = Math.round((baseHue + 190 + high * 50) % 360);
+  const hue2 = Math.round((baseHue + 120 + mid * 32) % 360);
+  const hue3 = Math.round((baseHue + 240 + high * 36) % 360);
 
   const bins = new Array(safeBins);
   for (let i = 0; i < safeBins; i += 1) {
@@ -576,16 +576,22 @@ export function computeBeatReactiveFrame({
       0.5 +
       0.5 *
         Math.sin(
-          beats * (1.8 + norm * 3.6) + i * 0.62 + seed * 12.0
+          beats * (2.2 + norm * 4.4) + i * 0.58 + seed * 12.0
+        );
+    const wave2 =
+      0.5 +
+      0.5 *
+        Math.cos(
+          beats * (1.35 + (1 - norm) * 3.2) - i * 0.42 + seed * 7.3
         );
     const bandWeight =
-      norm < 0.32
-        ? bass * (1 - norm * 0.45) + mid * 0.2
+      norm < 0.34
+        ? bass * 0.96 + mid * 0.18
         : norm < 0.7
-          ? mid * 0.82 + bass * 0.24 + high * 0.18
-          : high * 0.88 + mid * 0.22;
-    const val = Math.max(0.08, Math.min(1, bandWeight * (0.52 + wave * 0.54)));
-    bins[i] = val;
+          ? mid * 0.86 + bass * 0.3 + high * 0.16
+          : high * 0.92 + mid * 0.24;
+    const raw = bandWeight * (0.34 + wave * 0.48 + wave2 * 0.34);
+    bins[i] = Math.max(0.08, Math.min(1, Math.pow(raw, 1.12)));
   }
 
   return {

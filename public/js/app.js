@@ -553,10 +553,13 @@ const snowfall = (() => {
 })();
 
 const beatLights = (() => {
-  const BAR_COUNT = 28;
+  const BAR_COUNT = 72;
   let rafId = null;
   let smoothBass = 0;
   let smoothEnergy = 0;
+  let ringRotation = 0;
+  let shockwavePhase = 0;
+  let lastBass = 0;
   const smoothBars = new Float32Array(BAR_COUNT);
   const peakCaps = new Float32Array(BAR_COUNT);
   let lastCanvasW = 0;
@@ -585,7 +588,7 @@ const beatLights = (() => {
     const canvas = els.sheetVisualizer;
     if (!canvas || !els.nowPlayingSheet.classList.contains('open')) return;
     const rect = canvas.getBoundingClientRect();
-    if (rect.width < 10 || rect.height < 10) return;
+    if (rect.width < 20 || rect.height < 20) return;
 
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
     const w = Math.round(rect.width);
@@ -602,49 +605,144 @@ const beatLights = (() => {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
     ctx.clearRect(0, 0, w, h);
 
-    const gap = 3;
-    const barW = Math.max(3, (w - gap * (BAR_COUNT - 1)) / BAR_COUNT);
-    const maxBarH = h - 6;
+    const cx = w / 2;
+    const cy = h / 2;
+    const minSide = Math.min(w, h);
+    const isLight = getThemeById(state.theme).mode === 'light';
 
+    // Match the circular `.artwork-wrap` (55% diameter -> 27.5% radius) plus live bass pulse
+    const discRadius = minSide * 0.275 * (1 + smoothBass * 0.075);
+    const innerR = discRadius + 4;
+    const maxRayLen = Math.max(24, minSide * 0.485 - innerR);
+
+    // Advance smooth rainbow rotation + trigger shockwave ring on bass peaks
+    ringRotation = (ringRotation + 0.008 + smoothBass * 0.014) % (Math.PI * 2);
+    if (frame.bass - lastBass > 0.14 && frame.bass > 0.56) {
+      shockwavePhase = 0.02;
+    }
+    lastBass = frame.bass;
+    if (shockwavePhase > 0) {
+      shockwavePhase += 0.032 + smoothBass * 0.022;
+      if (shockwavePhase >= 1) shockwavePhase = 0;
+    }
+
+    // 1) Large multi-color RGB radial bass bloom behind the circle
+    const auraGrad = ctx.createRadialGradient(
+      cx,
+      cy,
+      discRadius * 0.72,
+      cx,
+      cy,
+      innerR + maxRayLen * (0.95 + smoothBass * 0.18)
+    );
+    auraGrad.addColorStop(0, `hsla(${frame.hue1}, 100%, 54%, ${(isLight ? 0.36 : 0.48) * (0.55 + smoothBass * 0.65)})`);
+    auraGrad.addColorStop(0.45, `hsla(${frame.hue2}, 100%, 54%, ${(isLight ? 0.22 : 0.3) * (0.45 + smoothEnergy * 0.65)})`);
+    auraGrad.addColorStop(0.78, `hsla(${frame.hue3}, 98%, 55%, ${(isLight ? 0.1 : 0.15) * smoothEnergy})`);
+    auraGrad.addColorStop(1, 'rgba(0,0,0,0)');
+    ctx.fillStyle = auraGrad;
+    ctx.beginPath();
+    ctx.arc(cx, cy, innerR + maxRayLen * 1.08, 0, Math.PI * 2);
+    ctx.fill();
+
+    // 2) Expanding RGB bass shockwave ring
+    if (shockwavePhase > 0) {
+      const waveR = innerR + shockwavePhase * maxRayLen * 1.05;
+      const waveAlpha = (1 - shockwavePhase) * (isLight ? 0.55 : 0.72);
+      ctx.save();
+      ctx.strokeStyle = `hsla(${(frame.hue1 + shockwavePhase * 140) % 360}, 100%, ${isLight ? 48 : 62}%, ${waveAlpha})`;
+      ctx.lineWidth = Math.max(1.2, (1 - shockwavePhase) * 4.2);
+      ctx.beginPath();
+      ctx.arc(cx, cy, waveR, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // 3) 72 Bold 360-degree Full-Spectrum RGB Radial Rays shooting outward from the circle!
+    const halfCount = BAR_COUNT / 2;
+    const barWidth = Math.max(2.6, ((2 * Math.PI * innerR) / BAR_COUNT) * 0.56);
+    const binSourceCount = frame.bins.length;
+
+    ctx.lineCap = 'round';
     for (let i = 0; i < BAR_COUNT; i += 1) {
-      // Mirror spectrum symmetrically from center outward for a concert EQ look
-      const distFromCenter = Math.abs(i - (BAR_COUNT - 1) / 2) / ((BAR_COUNT - 1) / 2);
-      const srcIdx = Math.min(frame.bins.length - 1, Math.floor(distFromCenter * frame.bins.length));
-      const target = frame.bins[srcIdx] || 0.08;
-      smoothBars[i] += (target - smoothBars[i]) * (target > smoothBars[i] ? 0.42 : 0.16);
+      // Symmetrical left/right mirror around the circle so bass booms cleanly all around 360 deg
+      const mirrorIdx = i < halfCount ? i : BAR_COUNT - 1 - i;
+      const srcIdx = Math.min(
+        binSourceCount - 1,
+        Math.floor((mirrorIdx / Math.max(1, halfCount - 1)) * (binSourceCount - 1))
+      );
+      const rawTarget = frame.bins[srcIdx] || 0.1;
+      // Amplify punch so rays flare out boldly on every beat!
+      const boosted = Math.min(1, rawTarget * (0.85 + smoothBass * 0.52));
+
+      smoothBars[i] += (boosted - smoothBars[i]) * (boosted > smoothBars[i] ? 0.56 : 0.18);
       if (smoothBars[i] > peakCaps[i]) {
         peakCaps[i] = smoothBars[i];
       } else {
-        peakCaps[i] = Math.max(smoothBars[i], peakCaps[i] - 0.015);
+        peakCaps[i] = Math.max(smoothBars[i], peakCaps[i] - 0.018);
       }
 
-      const barH = Math.max(4, smoothBars[i] * maxBarH);
-      const x = i * (barW + gap);
-      const y = h - barH;
-      const hue = (frame.hue1 + (i / BAR_COUNT) * 140) % 360;
+      const angle = (i / BAR_COUNT) * Math.PI * 2 - Math.PI / 2 + ringRotation;
+      const cos = Math.cos(angle);
+      const sin = Math.sin(angle);
 
-      const grad = ctx.createLinearGradient(x, h, x, y);
-      grad.addColorStop(0, `hsla(${hue}, 92%, 52%, 0.92)`);
-      grad.addColorStop(1, `hsla(${(hue + 40) % 360}, 98%, 66%, 0.98)`);
+      const rayLen = Math.max(7, smoothBars[i] * maxRayLen * 0.96);
+      const x1 = cx + cos * innerR;
+      const y1 = cy + sin * innerR;
+      const x2 = cx + cos * (innerR + rayLen);
+      const y2 = cy + sin * (innerR + rayLen);
 
-      ctx.fillStyle = grad;
-      const radius = Math.min(barW / 2, 4);
+      // True full 360-degree RGB rainbow around the ring!
+      const hue = (i * (360 / BAR_COUNT) + frame.hue1) % 360;
+      const hueTip = (hue + 38) % 360;
+      const sat = 98;
+      const lightBase = isLight ? 48 : 54;
+      const lightTip = isLight ? 54 : 66;
+
+      // Wide outer RGB neon glow stroke
+      ctx.strokeStyle = `hsla(${hue}, ${sat}%, ${lightBase}%, ${isLight ? 0.28 : 0.36})`;
+      ctx.lineWidth = barWidth * 2.1;
       ctx.beginPath();
-      if (typeof ctx.roundRect === 'function') {
-        ctx.roundRect(x, y, barW, barH, [radius, radius, 2, 2]);
-      } else {
-        ctx.rect(x, y, barW, barH);
-      }
-      ctx.fill();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
 
-      // Floating glowing peak-hold cap
-      const capY = Math.max(1, h - peakCaps[i] * maxBarH - 3);
-      ctx.fillStyle = `hsla(${(hue + 25) % 360}, 100%, 76%, 0.95)`;
-      ctx.fillRect(x, capY, barW, 2.2);
+      // Crisp vivid RGB gradient bar
+      const rayGrad = ctx.createLinearGradient(x1, y1, x2, y2);
+      rayGrad.addColorStop(0, `hsla(${hue}, ${sat}%, ${lightBase}%, 0.98)`);
+      rayGrad.addColorStop(1, `hsla(${hueTip}, 100%, ${lightTip}%, 1)`);
+      ctx.strokeStyle = rayGrad;
+      ctx.lineWidth = barWidth;
+      ctx.beginPath();
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x2, y2);
+      ctx.stroke();
+
+      // Bright floating RGB peak spark dot orbiting outside the tip
+      const capR = innerR + Math.min(maxRayLen, peakCaps[i] * maxRayLen * 0.96 + 5.5);
+      const capX = cx + cos * capR;
+      const capY = cy + sin * capR;
+      ctx.fillStyle = `hsla(${hueTip}, 100%, ${isLight ? 46 : 78}%, 0.95)`;
+      ctx.beginPath();
+      ctx.arc(capX, capY, Math.max(1.5, barWidth * 0.42), 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // 4) Crisp glowing full-RGB ring hugging the circular album cover edge
+    ctx.lineWidth = 3.2;
+    const segStep = (Math.PI * 2) / 36;
+    for (let s = 0; s < 36; s += 1) {
+      const a0 = s * segStep + ringRotation;
+      const a1 = a0 + segStep + 0.03;
+      const segHue = (s * 10 + frame.hue1) % 360;
+      ctx.strokeStyle = `hsla(${segHue}, 100%, ${isLight ? 50 : 62}%, 0.96)`;
+      ctx.beginPath();
+      ctx.arc(cx, cy, innerR - 1.5, a0, a1);
+      ctx.stroke();
     }
   }
 
   function tick() {
+    document.body.classList.toggle('player-playing', player.isPlaying);
     if (!state.beatLights || !player.isPlaying || document.hidden) {
       rafId = null;
       if (!state.beatLights || !player.isPlaying) {
@@ -653,17 +751,17 @@ const beatLights = (() => {
       return;
     }
 
-    const fftData = player.getAudioFrequencyBands(BAR_COUNT);
+    const fftData = player.getAudioFrequencyBands(36);
     const frame = computeBeatReactiveFrame({
       timeSec: player.currentTime,
       track: player.currentTrack,
       playbackRate: player.playbackRate,
-      binCount: BAR_COUNT,
+      binCount: 36,
       fftData,
     });
 
-    smoothBass += (frame.bass - smoothBass) * 0.36;
-    smoothEnergy += (frame.energy - smoothEnergy) * 0.28;
+    smoothBass += (frame.bass - smoothBass) * 0.44;
+    smoothEnergy += (frame.energy - smoothEnergy) * 0.34;
 
     const root = document.documentElement.style;
     root.setProperty('--beat-bass', smoothBass.toFixed(3));
@@ -681,6 +779,7 @@ const beatLights = (() => {
   }
 
   function sync() {
+    document.body.classList.toggle('player-playing', player.isPlaying);
     els.sheetVisualizer?.classList.toggle('hidden', !state.beatLights);
     if (state.beatLights && player.isPlaying && !document.hidden) {
       if (!rafId) {
