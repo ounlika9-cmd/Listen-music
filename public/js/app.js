@@ -174,6 +174,8 @@ const els = {
   modalCloseBtn: document.getElementById('modal-close-btn'),
   toastContainer: document.getElementById('toast-container'),
   snowfallCanvas: document.getElementById('snowfall-canvas'),
+  christmasBanner: document.getElementById('christmas-banner'),
+  christmasSnowbank: document.getElementById('christmas-snowbank'),
 };
 
 function t(key) {
@@ -329,19 +331,24 @@ const snowfall = (() => {
 
   function makeFlake(randomY = false) {
     const depth = Math.random(); // 0 = far/small, 1 = close/soft-large
-    const radius = 1.4 + depth * 3.1;
+    const radius = 2.0 + depth * 3.4;
+    const roll = Math.random();
+    let kind = 'snowball';
+    if (depth > 0.65 && roll < 0.36) kind = 'crystal';
+    else if (depth > 0.74 && roll >= 0.36 && roll < 0.48) kind = 'candy';
+    else if (depth > 0.78 && roll >= 0.48 && roll < 0.56) kind = 'gift';
     return {
       x: Math.random() * (width || window.innerWidth || 390),
-      y: randomY ? Math.random() * (height || window.innerHeight || 844) : -radius * 3 - Math.random() * 40,
+      y: randomY ? Math.random() * (height || window.innerHeight || 844) : -radius * 4 - Math.random() * 48,
       radius,
-      speedY: 18 + depth * 42,
+      speedY: 18 + depth * 40,
       driftAmp: 10 + depth * 22,
       driftFreq: 0.45 + Math.random() * 0.75,
       phase: Math.random() * Math.PI * 2,
-      opacity: 0.32 + depth * 0.56,
-      crystal: depth > 0.72 && Math.random() < 0.42,
+      opacity: 0.46 + depth * 0.46,
+      kind,
       spin: Math.random() * Math.PI * 2,
-      spinSpeed: (Math.random() - 0.5) * 0.9,
+      spinSpeed: (Math.random() - 0.5) * 0.85,
     };
   }
 
@@ -356,7 +363,7 @@ const snowfall = (() => {
     const ctx = canvas.getContext('2d');
     if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
 
-    const targetCount = width < 560 ? 44 : 70;
+    const targetCount = width < 560 ? 44 : 68;
     if (flakes.length === 0) {
       flakes = Array.from({ length: targetCount }, () => makeFlake(true));
     } else if (flakes.length < targetCount) {
@@ -370,9 +377,10 @@ const snowfall = (() => {
     ctx.save();
     ctx.translate(x, y);
     ctx.rotate(angle);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
-    ctx.lineWidth = Math.max(0.85, r * 0.24);
+    // Soft icy-crimson/frost outline so crystal snowflakes stand out vividly on BOTH white & red!
     ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(186, 214, 247, 0.88)';
+    ctx.lineWidth = Math.max(1.8, r * 0.42);
     for (let i = 0; i < 3; i += 1) {
       ctx.beginPath();
       ctx.moveTo(-r * 1.45, 0);
@@ -380,6 +388,50 @@ const snowfall = (() => {
       ctx.stroke();
       ctx.rotate(Math.PI / 3);
     }
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.98)';
+    ctx.lineWidth = Math.max(0.95, r * 0.22);
+    for (let i = 0; i < 3; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.45, 0);
+      ctx.lineTo(r * 1.45, 0);
+      ctx.stroke();
+      ctx.rotate(Math.PI / 3);
+    }
+    ctx.restore();
+  }
+
+  function drawMiniCandy(ctx, x, y, r, angle) {
+    const s = Math.max(4.5, r * 1.35);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle * 0.6);
+    ctx.lineCap = 'round';
+    ctx.lineWidth = s * 0.42;
+    ctx.strokeStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(0, s);
+    ctx.lineTo(0, -s * 0.35);
+    ctx.arc(-s * 0.38, -s * 0.35, s * 0.38, 0, Math.PI, true);
+    ctx.stroke();
+    ctx.strokeStyle = '#dc2626';
+    ctx.setLineDash([s * 0.36, s * 0.36]);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawMiniGift(ctx, x, y, r, angle) {
+    const s = Math.max(7, r * 2.1);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle * 0.45);
+    ctx.fillStyle = '#dc2626';
+    ctx.fillRect(-s / 2, -s / 2, s, s);
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-s * 0.13, -s / 2, s * 0.26, s);
+    ctx.fillRect(-s / 2, -s * 0.13, s, s * 0.26);
+    ctx.strokeStyle = 'rgba(185, 28, 28, 0.45)';
+    ctx.lineWidth = 0.8;
+    ctx.strokeRect(-s / 2, -s / 2, s, s);
     ctx.restore();
   }
 
@@ -406,21 +458,27 @@ const snowfall = (() => {
       f.spin += f.spinSpeed * dt;
       const swayX = f.x + Math.sin(sec * f.driftFreq + f.phase) * f.driftAmp;
 
-      if (f.y > height + f.radius * 3) {
+      if (f.y > height + f.radius * 4) {
         Object.assign(f, makeFlake(false));
       }
 
       ctx.globalAlpha = f.opacity;
-      if (f.crystal) {
+      if (f.kind === 'crystal') {
         drawCrystal(ctx, swayX, f.y, f.radius, f.spin);
+      } else if (f.kind === 'candy') {
+        drawMiniCandy(ctx, swayX, f.y, f.radius, f.spin);
+      } else if (f.kind === 'gift') {
+        drawMiniGift(ctx, swayX, f.y, f.radius, f.spin);
       } else {
-        const grad = ctx.createRadialGradient(swayX, f.y, 0, swayX, f.y, f.radius * 1.45);
-        grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
-        grad.addColorStop(0.55, 'rgba(235, 248, 255, 0.72)');
-        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
-        ctx.fillStyle = grad;
+        // Icy-rimmed white snowball: visible on both bright white cards and Santa-red header
+        ctx.fillStyle = 'rgba(186, 214, 247, 0.55)';
         ctx.beginPath();
-        ctx.arc(swayX, f.y, f.radius * 1.45, 0, Math.PI * 2);
+        ctx.arc(swayX, f.y, f.radius * 1.28, 0, Math.PI * 2);
+        ctx.fill();
+
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+        ctx.beginPath();
+        ctx.arc(swayX, f.y, f.radius * 0.9, 0, Math.PI * 2);
         ctx.fill();
       }
     }
@@ -503,6 +561,9 @@ function applyTheme(themeId, { persist = true, notify = false } = {}) {
   } else {
     snowfall.stop();
   }
+  const showXmas = Boolean(theme.hasChristmasDecor);
+  els.christmasBanner?.classList.toggle('hidden', !showXmas);
+  els.christmasSnowbank?.classList.toggle('hidden', !showXmas);
   if (persist) {
     try {
       localStorage.setItem(THEME_STORAGE_KEY, theme.id);

@@ -152,62 +152,325 @@
 }
 
 :root[data-theme='christmas'] {
-  color-scheme: dark;
-  --bg: #071310;
-  --bg-sheet-top: #10241d;
-  --bg-elevated: rgba(13, 31, 25, 0.86);
-  --bg-card: rgba(16, 36, 29, 0.88);
-  --bg-card-hover: rgba(24, 52, 42, 0.94);
-  --bg-surface: #0f241d;
-  --bg-header: rgba(7, 19, 16, 0.82);
-  --bg-nav: rgba(7, 19, 16, 0.94);
-  --bg-mini: rgba(14, 32, 26, 0.95);
-  --bg-input: rgba(6, 17, 14, 0.66);
-  --bg-toast: rgba(16, 36, 29, 0.97);
-  --surface-tint: rgba(254, 243, 199, 0.05);
-  --surface-tint-hover: rgba(254, 243, 199, 0.1);
-  --border: rgba(254, 243, 199, 0.12);
-  --border-strong: rgba(254, 243, 199, 0.22);
-  --text: #f8fafc;
-  --text-secondary: #e2e8f0;
-  --text-muted: #9eb3aa;
-  --accent: #e11d48;
-  --accent-2: #f59e0b;
-  --accent-rgb: 225, 29, 72;
-  --accent-2-rgb: 245, 158, 11;
-  --accent-soft: #fda4af;
-  --accent-bright: #fef3c7;
+  color-scheme: light;
+  --bg: #fff7f7;
+  --bg-sheet-top: #ffe4e6;
+  --bg-elevated: rgba(255, 255, 255, 0.94);
+  --bg-card: rgba(255, 255, 255, 0.94);
+  --bg-card-hover: #ffffff;
+  --bg-surface: #ffffff;
+  --bg-header: linear-gradient(135deg, #b91c1c 0%, #dc2626 55%, #b91c1c 100%);
+  --bg-nav: rgba(255, 255, 255, 0.96);
+  --bg-mini: rgba(255, 255, 255, 0.97);
+  --bg-input: rgba(220, 38, 38, 0.055);
+  --bg-toast: rgba(185, 28, 28, 0.96);
+  --surface-tint: rgba(220, 38, 38, 0.05);
+  --surface-tint-hover: rgba(220, 38, 38, 0.1);
+  --border: rgba(220, 38, 38, 0.14);
+  --border-strong: rgba(220, 38, 38, 0.28);
+  --text: #221014;
+  --text-secondary: #4c272e;
+  --text-muted: #7f535c;
+  --accent: #dc2626;
+  --accent-2: #ef4444;
+  --accent-rgb: 220, 38, 38;
+  --accent-2-rgb: 239, 68, 68;
+  --accent-soft: #b91c1c;
+  --accent-bright: #991b1b;
   --accent-contrast: #ffffff;
-  --emerald: #22c55e;
-  --emerald-rgb: 34, 197, 94;
-  --emerald-soft: #86efac;
-  --emerald-bright: #dcfce7;
-  --orb-1: #e11d48;
-  --orb-2: #16a34a;
-  --orb-opacity: 0.28;
+  --emerald: #16a34a;
+  --emerald-rgb: 22, 163, 74;
+  --emerald-soft: #15803d;
+  --emerald-bright: #166534;
+  --orb-1: #ef4444;
+  --orb-2: #fda4af;
+  --orb-opacity: 0.22;
+  --shadow-soft: 0 8px 22px rgba(185, 28, 28, 0.09);
+  --shadow-strong: 0 12px 28px rgba(185, 28, 28, 0.16);
 }
 
 :root[data-theme='christmas'] .top-header {
-  border-bottom-color: rgba(254, 243, 199, 0.16);
-  box-shadow: 0 1px 0 rgba(225, 29, 72, 0.28), 0 6px 24px rgba(0, 0, 0, 0.28);
+  background: linear-gradient(135deg, #b91c1c 0%, #dc2626 55%, #b91c1c 100%);
+  border-bottom: none;
+  color: #ffffff;
+  box-shadow: 0 6px 20px rgba(185, 28, 28, 0.24);
 }
 
+:root[data-theme='christmas'] .top-header .brand-text h1 {
+  color: #ffffff;
+  text-shadow: 0 1px 6px rgba(127, 29, 29, 0.45);
+}
+
+:root[data-theme='christmas'] .top-header .brand-text p {
+  color: rgba(255, 241, 242, 0.9);
+}
+
+:root[data-theme='christmas'] .top-header .status-pill {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #ffffff;
+}
+
+:root[data-theme='christmas'] .top-header .pulse-dot {
+  background: #86efac;
+  box-shadow: 0 0 8px #86efac;
+}
+
+:root[data-theme='christmas'] .top-header .theme-toggle,
+:root[data-theme='christmas'] .top-header .lang-toggle {
+  background: rgba(255, 255, 255, 0.95);
+  border-color: rgba(255, 255, 255, 0.8);
+  color: #b91c1c;
+}
+
+/* Classic Red & White Candy-Cane Ribbon on Header & Mini Player */
 :root[data-theme='christmas'] .top-header::after {
   content: '';
   position: absolute;
   left: 0;
   right: 0;
   bottom: 0;
-  height: 2px;
-  background: linear-gradient(
-    90deg,
-    transparent 0%,
-    rgba(225, 29, 72, 0.85) 20%,
-    rgba(245, 158, 11, 0.9) 50%,
-    rgba(34, 197, 94, 0.85) 80%,
-    transparent 100%
+  height: 5px;
+  background: repeating-linear-gradient(
+    -45deg,
+    #ffffff 0px,
+    #ffffff 8px,
+    #dc2626 8px,
+    #dc2626 16px
   );
   pointer-events: none;
+  box-shadow: 0 1px 4px rgba(185, 28, 28, 0.2);
+}
+
+:root[data-theme='christmas'] .mini-player {
+  border-color: rgba(220, 38, 38, 0.24);
+  box-shadow: 0 10px 28px rgba(185, 28, 28, 0.16);
+}
+
+:root[data-theme='christmas'] .brand-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.brand-logo-wrap {
+  position: relative;
+  display: inline-flex;
+  flex-shrink: 0;
+}
+
+.xmas-logo-hat {
+  display: none;
+  position: absolute;
+  top: -12px;
+  left: -7px;
+  width: 34px;
+  height: 24px;
+  transform: rotate(-16deg);
+  pointer-events: none;
+  filter: drop-shadow(0 2px 3px rgba(0, 0, 0, 0.28));
+  z-index: 2;
+}
+
+:root[data-theme='christmas'] .xmas-logo-hat {
+  display: block;
+}
+
+/* Festive Christmas Santa / Candy / Gifts Banner */
+.christmas-banner {
+  position: relative;
+  margin-bottom: 14px;
+  border-radius: 18px;
+  background: linear-gradient(135deg, #fff1f2 0%, #ffffff 50%, #fef2f2 100%);
+  border: 1.5px solid rgba(220, 38, 38, 0.22);
+  box-shadow: 0 8px 22px rgba(185, 28, 28, 0.1);
+  overflow: hidden;
+  padding: 20px 12px 10px;
+  pointer-events: none;
+  user-select: none;
+}
+
+.christmas-banner.hidden {
+  display: none;
+}
+
+.xmas-lights-svg {
+  position: absolute;
+  top: 0;
+  left: 0;
+  width: 100%;
+  height: 26px;
+}
+
+.xmas-bulb {
+  animation: xmasTwinkle 2.2s ease-in-out infinite;
+  filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.6));
+}
+.xmas-bulb.b2,
+.xmas-bulb.b6,
+.xmas-bulb.b10 {
+  animation-delay: 0.4s;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.95));
+}
+.xmas-bulb.b3,
+.xmas-bulb.b7 {
+  animation-delay: 0.85s;
+  filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.8));
+}
+.xmas-bulb.b4,
+.xmas-bulb.b9 {
+  animation-delay: 1.25s;
+  filter: drop-shadow(0 0 4px rgba(34, 197, 94, 0.7));
+}
+
+@keyframes xmasTwinkle {
+  0%,
+  100% {
+    opacity: 1;
+  }
+  50% {
+    opacity: 0.45;
+  }
+}
+
+.xmas-scene {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.xmas-group {
+  display: flex;
+  align-items: flex-end;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.xmas-center-santa {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.xmas-santa-svg {
+  flex-shrink: 0;
+  filter: drop-shadow(0 3px 6px rgba(185, 28, 28, 0.2));
+  animation: xmasBob 3.2s ease-in-out infinite;
+}
+
+.xmas-greeting {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.xmas-greeting strong {
+  font-size: 0.95rem;
+  font-weight: 800;
+  color: #b91c1c;
+  letter-spacing: -0.01em;
+  line-height: 1.15;
+}
+
+.xmas-greeting span {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #7f1d1d;
+  opacity: 0.85;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.xmas-item {
+  filter: drop-shadow(0 2px 4px rgba(185, 28, 28, 0.16));
+}
+
+.xmas-sway-a {
+  transform-origin: center top;
+  animation: xmasSway 3.4s ease-in-out infinite;
+}
+
+.xmas-sway-b {
+  transform-origin: center top;
+  animation: xmasSway 3.8s ease-in-out infinite reverse;
+}
+
+.xmas-bob {
+  animation: xmasBob 2.8s ease-in-out infinite;
+}
+
+.xmas-bob-alt {
+  animation: xmasBob 3.1s ease-in-out infinite 0.5s;
+}
+
+@keyframes xmasSway {
+  0%,
+  100% {
+    transform: rotate(-5deg);
+  }
+  50% {
+    transform: rotate(5deg);
+  }
+}
+
+@keyframes xmasBob {
+  0%,
+  100% {
+    transform: translateY(0px);
+  }
+  50% {
+    transform: translateY(-3px);
+  }
+}
+
+.christmas-snowbank {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 36px;
+  pointer-events: none;
+  z-index: 25;
+}
+
+.christmas-snowbank.hidden {
+  display: none;
+}
+
+.christmas-snowbank svg {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+
+@media (max-width: 520px) {
+  .xmas-hide-xs {
+    display: none;
+  }
+  .xmas-santa-svg {
+    width: 44px;
+    height: 44px;
+  }
+  .xmas-greeting strong {
+    font-size: 0.86rem;
+  }
+  .xmas-greeting span {
+    font-size: 0.66rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .xmas-bulb,
+  .xmas-santa-svg,
+  .xmas-sway-a,
+  .xmas-sway-b,
+  .xmas-bob,
+  .xmas-bob-alt {
+    animation: none;
+  }
 }
 
 .snowfall-canvas {
@@ -846,7 +1109,8 @@ input {
   color: #fde68a;
 }
 
-:root[data-theme='daylight'] .chip.classic-artists-chip {
+:root[data-theme='daylight'] .chip.classic-artists-chip,
+:root[data-theme='christmas'] .chip.classic-artists-chip {
   color: #92400e;
 }
 
@@ -866,7 +1130,8 @@ input {
   color: #f9a8d4;
 }
 
-:root[data-theme='daylight'] .chip.special-playlists-chip {
+:root[data-theme='daylight'] .chip.special-playlists-chip,
+:root[data-theme='christmas'] .chip.special-playlists-chip {
   color: #9d174d;
 }
 

@@ -814,7 +814,9 @@ test('App color themes provide 6 validated palettes including Christmas snow wit
   assert.equal(normalizeThemeId('unknown-theme'), DEFAULT_THEME_ID);
   assert.equal(normalizeThemeId(null), DEFAULT_THEME_ID);
   assert.equal(getThemeById('daylight').mode, 'light');
+  assert.equal(getThemeById('christmas').mode, 'light');
   assert.equal(getThemeById('christmas').hasSnow, true);
+  assert.equal(getThemeById('christmas').hasChristmasDecor, true);
 
   const ids = new Set();
   for (const theme of APP_THEMES) {
