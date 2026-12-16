@@ -1314,7 +1314,17 @@ test('BackgroundAudioEngine handles offline 10-track queue, lock-screen pause/pl
     assert.equal(engine.interruptedBySystem, true, 'Involuntary OS pause must flag interruptedBySystem');
     assert.equal(engine.userPaused, false);
 
-    // 3a) iOS AudioSession returns to 'active' -> resumes automatically
+    // 3a) iOS AudioSession transitions interrupted -> inactive when external interruption ends -> resumes automatically
+    audioSession.state = 'interrupted';
+    audioSession.dispatchEvent(new Event('statechange'));
+    audioSession.state = 'inactive';
+    audioSession.dispatchEvent(new Event('statechange'));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(engine.isPlaying, true, 'Audio must auto-resume when iOS AudioSession leaves interrupted -> inactive');
+
+    // 3b) iOS AudioSession returns to 'active' -> resumes automatically
+    engine.mainAudio.paused = true;
+    engine.mainAudio.dispatchEvent(new Event('pause'));
     audioSession.state = 'active';
     audioSession.dispatchEvent(new Event('statechange'));
     await new Promise((r) => setTimeout(r, 15));

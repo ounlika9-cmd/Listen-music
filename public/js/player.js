@@ -63,6 +63,7 @@ export class BackgroundAudioEngine extends EventTarget {
     this._advancingFromEndSeq = -1;
     this._stallTimerId = null;
     this._verifyAdvanceTimerId = null;
+    this._interruptionRetryTimerId = null;
     this._gestureResumeHandler = null;
     this._isRecovering = false;
 
@@ -312,6 +313,7 @@ export class BackgroundAudioEngine extends EventTarget {
     this.shouldBePlaying = true;
     this.interruptedBySystem = false;
     this.#disarmOneTimeGestureResume();
+    this.#clearInterruptionRetryTimer();
 
     this.#configureAudioSession();
     this.#bindMediaSessionHandlers();
@@ -726,15 +728,23 @@ export class BackgroundAudioEngine extends EventTarget {
     try {
       const session = 'audioSession' in navigator ? navigator.audioSession : null;
       if (!session || typeof session.addEventListener !== 'function') return;
+      let prevState = session.state || 'inactive';
       session.addEventListener('statechange', () => {
-        if (session.state === 'interrupted') {
+        const nextState = session.state;
+        const wasInterrupted = prevState === 'interrupted';
+        prevState = nextState;
+
+        if (nextState === 'interrupted') {
           if (!this.userPaused && this.shouldBePlaying && this.currentTrack) {
             this.interruptedBySystem = true;
             this.interruptedAt = Date.now();
           }
-        } else if (session.state === 'active') {
+        } else if (nextState === 'active' || (wasInterrupted && nextState === 'inactive')) {
+          // On iOS Safari, ending an external audio interruption transitions state from
+          // 'interrupted' -> 'inactive' (when <audio> is paused) or 'active'.
           if (this.interruptedBySystem && !this.userPaused && this.currentTrack) {
             this.#attemptInterruptionRecovery('audiosession');
+            this.#scheduleInterruptionRetry('audiosession-delayed', 260);
           } else if (this.karaokeEnabled && !this.audio.paused) {
             this.#resumeKaraokeContextNonBlocking();
           }
@@ -1158,10 +1168,30 @@ export class BackgroundAudioEngine extends EventTarget {
     }
   }
 
+  #clearInterruptionRetryTimer() {
+    if (this._interruptionRetryTimerId) {
+      clearTimeout(this._interruptionRetryTimerId);
+      this._interruptionRetryTimerId = null;
+    }
+  }
+
+  #scheduleInterruptionRetry(reason, delayMs = 250) {
+    this.#clearInterruptionRetryTimer();
+    this._interruptionRetryTimerId = window.setTimeout(() => {
+      this._interruptionRetryTimerId = null;
+      const isHidden = typeof document !== 'undefined' && Boolean(document.hidden);
+      if (reason.startsWith('visibility') && isHidden) return;
+      if (this.interruptedBySystem && !this.userPaused && this.currentTrack && this.audio.paused) {
+        this.#attemptInterruptionRecovery(reason);
+      }
+    }, delayMs);
+  }
+
   #clearRecoveryTimers() {
     this.#clearNearEndTimer();
     this.#clearStallTimer();
     this.#clearVerifyAdvanceTimer();
+    this.#clearInterruptionRetryTimer();
   }
 
   #buildKaraokeSrc(src) {
@@ -1526,9 +1556,11 @@ export class BackgroundAudioEngine extends EventTarget {
       this.#emit('timeupdate');
       this.#emit('statechange');
 
-      // Resume automatically when returning after another app's video/call interrupted playback
+      // Resume automatically when returning after another app's video/call interrupted playback.
+      // Retry once after 250ms because iOS AVAudioSession can take ~200ms to release the previous app's audio route.
       if (this.interruptedBySystem && !this.userPaused && this.audio.paused) {
         this.#attemptInterruptionRecovery('visibility');
+        this.#scheduleInterruptionRetry('visibility-delayed', 250);
         return;
       }
 
