@@ -802,17 +802,19 @@ test('STFT Spectral Karaoke AudioWorklet suppresses off-center vocals, preserves
   assert.ok(rmsDb(stereo.outL, 44100) - rmsDb(stereo.outR, 44100) > 5, 'Output must remain true stereo');
 });
 
-test('App color themes provide 5 validated palettes with bilingual labels', async () => {
+test('App color themes provide 6 validated palettes including Christmas snow with bilingual labels', async () => {
   const { APP_THEMES, DEFAULT_THEME_ID, getThemeById, normalizeThemeId } = await import(
     '../public/js/themes.js'
   );
   const { TRANSLATIONS } = await import('../public/js/i18n.js');
 
-  assert.equal(APP_THEMES.length, 5);
+  assert.equal(APP_THEMES.length, 6);
   assert.equal(normalizeThemeId('OCEAN'), 'ocean');
+  assert.equal(normalizeThemeId('CHRISTMAS'), 'christmas');
   assert.equal(normalizeThemeId('unknown-theme'), DEFAULT_THEME_ID);
   assert.equal(normalizeThemeId(null), DEFAULT_THEME_ID);
   assert.equal(getThemeById('daylight').mode, 'light');
+  assert.equal(getThemeById('christmas').hasSnow, true);
 
   const ids = new Set();
   for (const theme of APP_THEMES) {

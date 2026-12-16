@@ -151,6 +151,78 @@
   --shadow-strong: 0 12px 28px rgba(15, 23, 42, 0.14);
 }
 
+:root[data-theme='christmas'] {
+  color-scheme: dark;
+  --bg: #071310;
+  --bg-sheet-top: #10241d;
+  --bg-elevated: rgba(13, 31, 25, 0.86);
+  --bg-card: rgba(16, 36, 29, 0.88);
+  --bg-card-hover: rgba(24, 52, 42, 0.94);
+  --bg-surface: #0f241d;
+  --bg-header: rgba(7, 19, 16, 0.82);
+  --bg-nav: rgba(7, 19, 16, 0.94);
+  --bg-mini: rgba(14, 32, 26, 0.95);
+  --bg-input: rgba(6, 17, 14, 0.66);
+  --bg-toast: rgba(16, 36, 29, 0.97);
+  --surface-tint: rgba(254, 243, 199, 0.05);
+  --surface-tint-hover: rgba(254, 243, 199, 0.1);
+  --border: rgba(254, 243, 199, 0.12);
+  --border-strong: rgba(254, 243, 199, 0.22);
+  --text: #f8fafc;
+  --text-secondary: #e2e8f0;
+  --text-muted: #9eb3aa;
+  --accent: #e11d48;
+  --accent-2: #f59e0b;
+  --accent-rgb: 225, 29, 72;
+  --accent-2-rgb: 245, 158, 11;
+  --accent-soft: #fda4af;
+  --accent-bright: #fef3c7;
+  --accent-contrast: #ffffff;
+  --emerald: #22c55e;
+  --emerald-rgb: 34, 197, 94;
+  --emerald-soft: #86efac;
+  --emerald-bright: #dcfce7;
+  --orb-1: #e11d48;
+  --orb-2: #16a34a;
+  --orb-opacity: 0.28;
+}
+
+:root[data-theme='christmas'] .top-header {
+  border-bottom-color: rgba(254, 243, 199, 0.16);
+  box-shadow: 0 1px 0 rgba(225, 29, 72, 0.28), 0 6px 24px rgba(0, 0, 0, 0.28);
+}
+
+:root[data-theme='christmas'] .top-header::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 2px;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(225, 29, 72, 0.85) 20%,
+    rgba(245, 158, 11, 0.9) 50%,
+    rgba(34, 197, 94, 0.85) 80%,
+    transparent 100%
+  );
+  pointer-events: none;
+}
+
+.snowfall-canvas {
+  position: fixed;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 60;
+}
+
+.snowfall-canvas.hidden {
+  display: none;
+}
+
 * {
   box-sizing: border-box;
   -webkit-tap-highlight-color: transparent;

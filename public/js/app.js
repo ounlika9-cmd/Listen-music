@@ -173,6 +173,7 @@ const els = {
   modalBody: document.getElementById('modal-body'),
   modalCloseBtn: document.getElementById('modal-close-btn'),
   toastContainer: document.getElementById('toast-container'),
+  snowfallCanvas: document.getElementById('snowfall-canvas'),
 };
 
 function t(key) {
@@ -318,6 +319,177 @@ function promptPasscodeUnlock() {
   });
 }
 
+const snowfall = (() => {
+  let rafId = null;
+  let active = false;
+  let flakes = [];
+  let width = 0;
+  let height = 0;
+  let lastTs = 0;
+
+  function makeFlake(randomY = false) {
+    const depth = Math.random(); // 0 = far/small, 1 = close/soft-large
+    const radius = 1.4 + depth * 3.1;
+    return {
+      x: Math.random() * (width || window.innerWidth || 390),
+      y: randomY ? Math.random() * (height || window.innerHeight || 844) : -radius * 3 - Math.random() * 40,
+      radius,
+      speedY: 18 + depth * 42,
+      driftAmp: 10 + depth * 22,
+      driftFreq: 0.45 + Math.random() * 0.75,
+      phase: Math.random() * Math.PI * 2,
+      opacity: 0.32 + depth * 0.56,
+      crystal: depth > 0.72 && Math.random() < 0.42,
+      spin: Math.random() * Math.PI * 2,
+      spinSpeed: (Math.random() - 0.5) * 0.9,
+    };
+  }
+
+  function resize() {
+    const canvas = els.snowfallCanvas;
+    if (!canvas) return;
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    width = window.innerWidth || 390;
+    height = window.innerHeight || 844;
+    canvas.width = Math.round(width * dpr);
+    canvas.height = Math.round(height * dpr);
+    const ctx = canvas.getContext('2d');
+    if (ctx) ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const targetCount = width < 560 ? 44 : 70;
+    if (flakes.length === 0) {
+      flakes = Array.from({ length: targetCount }, () => makeFlake(true));
+    } else if (flakes.length < targetCount) {
+      while (flakes.length < targetCount) flakes.push(makeFlake(true));
+    } else if (flakes.length > targetCount) {
+      flakes.length = targetCount;
+    }
+  }
+
+  function drawCrystal(ctx, x, y, r, angle) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(angle);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.92)';
+    ctx.lineWidth = Math.max(0.85, r * 0.24);
+    ctx.lineCap = 'round';
+    for (let i = 0; i < 3; i += 1) {
+      ctx.beginPath();
+      ctx.moveTo(-r * 1.45, 0);
+      ctx.lineTo(r * 1.45, 0);
+      ctx.stroke();
+      ctx.rotate(Math.PI / 3);
+    }
+    ctx.restore();
+  }
+
+  function frame(ts) {
+    if (!active || document.hidden) {
+      rafId = null;
+      return;
+    }
+    const canvas = els.snowfallCanvas;
+    const ctx = canvas?.getContext('2d');
+    if (!ctx) {
+      rafId = null;
+      return;
+    }
+
+    const dt = lastTs ? Math.min(0.05, (ts - lastTs) / 1000) : 0.016;
+    lastTs = ts;
+    const sec = ts / 1000;
+
+    ctx.clearRect(0, 0, width, height);
+
+    for (const f of flakes) {
+      f.y += f.speedY * dt;
+      f.spin += f.spinSpeed * dt;
+      const swayX = f.x + Math.sin(sec * f.driftFreq + f.phase) * f.driftAmp;
+
+      if (f.y > height + f.radius * 3) {
+        Object.assign(f, makeFlake(false));
+      }
+
+      ctx.globalAlpha = f.opacity;
+      if (f.crystal) {
+        drawCrystal(ctx, swayX, f.y, f.radius, f.spin);
+      } else {
+        const grad = ctx.createRadialGradient(swayX, f.y, 0, swayX, f.y, f.radius * 1.45);
+        grad.addColorStop(0, 'rgba(255, 255, 255, 0.98)');
+        grad.addColorStop(0.55, 'rgba(235, 248, 255, 0.72)');
+        grad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(swayX, f.y, f.radius * 1.45, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.globalAlpha = 1;
+
+    rafId = requestAnimationFrame(frame);
+  }
+
+  function start() {
+    const canvas = els.snowfallCanvas;
+    if (!canvas) return;
+    active = true;
+    canvas.classList.remove('hidden');
+    resize();
+    lastTs = 0;
+
+    // Respect prefers-reduced-motion: draw one gentle static snowfall layer without continuous loop
+    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+    if (reduced) {
+      frame(performance.now());
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      return;
+    }
+
+    if (!rafId && !document.hidden) {
+      rafId = requestAnimationFrame(frame);
+    }
+  }
+
+  function stop() {
+    active = false;
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = null;
+    }
+    const canvas = els.snowfallCanvas;
+    if (canvas) {
+      const ctx = canvas.getContext('2d');
+      ctx?.clearRect(0, 0, canvas.width, canvas.height);
+      canvas.classList.add('hidden');
+    }
+  }
+
+  window.addEventListener('resize', () => {
+    if (active) resize();
+  });
+
+  document.addEventListener('visibilitychange', () => {
+    if (!active) return;
+    if (document.hidden) {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    } else if (!rafId) {
+      lastTs = 0;
+      const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
+      if (!reduced) {
+        rafId = requestAnimationFrame(frame);
+      }
+    }
+  });
+
+  return { start, stop };
+})();
+
 function applyTheme(themeId, { persist = true, notify = false } = {}) {
   const theme = getThemeById(themeId);
   state.theme = theme.id;
@@ -325,6 +497,11 @@ function applyTheme(themeId, { persist = true, notify = false } = {}) {
   const meta = document.querySelector('meta[name="theme-color"]');
   if (meta) {
     meta.setAttribute('content', theme.themeColor);
+  }
+  if (theme.hasSnow) {
+    snowfall.start();
+  } else {
+    snowfall.stop();
   }
   if (persist) {
     try {

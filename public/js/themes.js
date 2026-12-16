@@ -62,6 +62,19 @@ export const APP_THEMES = [
     nameKey: 'themeDaylightName',
     descKey: 'themeDaylightDesc',
   },
+  {
+    id: 'christmas',
+    mode: 'dark',
+    hasSnow: true,
+    themeColor: '#071310',
+    bg: '#071310',
+    surface: '#10241d',
+    accent: '#e11d48',
+    accent2: '#f59e0b',
+    secondary: '#22c55e',
+    nameKey: 'themeChristmasName',
+    descKey: 'themeChristmasDesc',
+  },
 ];
 
 export function normalizeThemeId(id) {
