@@ -10,6 +10,7 @@ import {
 } from './offlineStore.js';
 import { BackgroundAudioEngine } from './player.js';
 import {
+  computeBeatReactiveFrame,
   getTrackReleaseMeta,
   interleaveByArtist,
   normalizeFilterOrder,
@@ -65,6 +66,7 @@ const state = {
   filterOrder: loadSavedFilterOrder(),
   theme: normalizeThemeId(localStorage.getItem(THEME_STORAGE_KEY)),
   showLyrics: localStorage.getItem('sorasound_show_lyrics') !== 'false',
+  beatLights: localStorage.getItem('sorasound_beat_lights') !== 'false',
   autoAiLyrics: localStorage.getItem('sorasound_auto_ai_lyrics') !== 'false',
   aiLyricsTrackId: null,
   autoAiAttempted: new Set(),
@@ -158,6 +160,8 @@ const els = {
   karaokeCutLabel: document.getElementById('karaoke-cut-label'),
   karaokeCutSlider: document.getElementById('karaoke-cut-slider'),
   karaokeCutValue: document.getElementById('karaoke-cut-value'),
+  beatLightsBtn: document.getElementById('beat-lights-btn'),
+  sheetVisualizer: document.getElementById('sheet-visualizer'),
   lyricsToggleBtn: document.getElementById('lyrics-toggle-btn'),
   lyricsPanel: document.getElementById('lyrics-panel'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
@@ -548,6 +552,177 @@ const snowfall = (() => {
   return { start, stop };
 })();
 
+const beatLights = (() => {
+  const BAR_COUNT = 28;
+  let rafId = null;
+  let smoothBass = 0;
+  let smoothEnergy = 0;
+  const smoothBars = new Float32Array(BAR_COUNT);
+  const peakCaps = new Float32Array(BAR_COUNT);
+  let lastCanvasW = 0;
+  let lastCanvasH = 0;
+
+  function clearCssVars() {
+    document.body.classList.remove('beat-lights-active');
+    const root = document.documentElement.style;
+    root.setProperty('--beat-energy', '0');
+    root.setProperty('--beat-bass', '0');
+    smoothBass = 0;
+    smoothEnergy = 0;
+    smoothBars.fill(0);
+    peakCaps.fill(0);
+    clearVisualizerCanvas();
+  }
+
+  function clearVisualizerCanvas() {
+    const canvas = els.sheetVisualizer;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (ctx) ctx.clearRect(0, 0, canvas.width, canvas.height);
+  }
+
+  function drawVisualizer(frame) {
+    const canvas = els.sheetVisualizer;
+    if (!canvas || !els.nowPlayingSheet.classList.contains('open')) return;
+    const rect = canvas.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+    if (w !== lastCanvasW || h !== lastCanvasH) {
+      lastCanvasW = w;
+      lastCanvasH = h;
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(h * dpr);
+    }
+
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    ctx.clearRect(0, 0, w, h);
+
+    const gap = 3;
+    const barW = Math.max(3, (w - gap * (BAR_COUNT - 1)) / BAR_COUNT);
+    const maxBarH = h - 6;
+
+    for (let i = 0; i < BAR_COUNT; i += 1) {
+      // Mirror spectrum symmetrically from center outward for a concert EQ look
+      const distFromCenter = Math.abs(i - (BAR_COUNT - 1) / 2) / ((BAR_COUNT - 1) / 2);
+      const srcIdx = Math.min(frame.bins.length - 1, Math.floor(distFromCenter * frame.bins.length));
+      const target = frame.bins[srcIdx] || 0.08;
+      smoothBars[i] += (target - smoothBars[i]) * (target > smoothBars[i] ? 0.42 : 0.16);
+      if (smoothBars[i] > peakCaps[i]) {
+        peakCaps[i] = smoothBars[i];
+      } else {
+        peakCaps[i] = Math.max(smoothBars[i], peakCaps[i] - 0.015);
+      }
+
+      const barH = Math.max(4, smoothBars[i] * maxBarH);
+      const x = i * (barW + gap);
+      const y = h - barH;
+      const hue = (frame.hue1 + (i / BAR_COUNT) * 140) % 360;
+
+      const grad = ctx.createLinearGradient(x, h, x, y);
+      grad.addColorStop(0, `hsla(${hue}, 92%, 52%, 0.92)`);
+      grad.addColorStop(1, `hsla(${(hue + 40) % 360}, 98%, 66%, 0.98)`);
+
+      ctx.fillStyle = grad;
+      const radius = Math.min(barW / 2, 4);
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(x, y, barW, barH, [radius, radius, 2, 2]);
+      } else {
+        ctx.rect(x, y, barW, barH);
+      }
+      ctx.fill();
+
+      // Floating glowing peak-hold cap
+      const capY = Math.max(1, h - peakCaps[i] * maxBarH - 3);
+      ctx.fillStyle = `hsla(${(hue + 25) % 360}, 100%, 76%, 0.95)`;
+      ctx.fillRect(x, capY, barW, 2.2);
+    }
+  }
+
+  function tick() {
+    if (!state.beatLights || !player.isPlaying || document.hidden) {
+      rafId = null;
+      if (!state.beatLights || !player.isPlaying) {
+        clearCssVars();
+      }
+      return;
+    }
+
+    const fftData = player.getAudioFrequencyBands(BAR_COUNT);
+    const frame = computeBeatReactiveFrame({
+      timeSec: player.currentTime,
+      track: player.currentTrack,
+      playbackRate: player.playbackRate,
+      binCount: BAR_COUNT,
+      fftData,
+    });
+
+    smoothBass += (frame.bass - smoothBass) * 0.36;
+    smoothEnergy += (frame.energy - smoothEnergy) * 0.28;
+
+    const root = document.documentElement.style;
+    root.setProperty('--beat-bass', smoothBass.toFixed(3));
+    root.setProperty('--beat-energy', smoothEnergy.toFixed(3));
+    root.setProperty('--beat-hue-1', String(frame.hue1));
+    root.setProperty('--beat-hue-2', String(frame.hue2));
+    root.setProperty('--beat-hue-3', String(frame.hue3));
+
+    if (!document.body.classList.contains('beat-lights-active')) {
+      document.body.classList.add('beat-lights-active');
+    }
+
+    drawVisualizer(frame);
+    rafId = requestAnimationFrame(tick);
+  }
+
+  function sync() {
+    els.sheetVisualizer?.classList.toggle('hidden', !state.beatLights);
+    if (state.beatLights && player.isPlaying && !document.hidden) {
+      if (!rafId) {
+        rafId = requestAnimationFrame(tick);
+      }
+    } else {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+      if (!state.beatLights || !player.isPlaying) {
+        clearCssVars();
+      }
+    }
+  }
+
+  document.addEventListener('visibilitychange', () => {
+    sync();
+  });
+
+  return { sync };
+})();
+
+function updateBeatLightsUI() {
+  if (els.beatLightsBtn) {
+    els.beatLightsBtn.classList.toggle('active', state.beatLights);
+    els.beatLightsBtn.textContent = state.beatLights ? t('beatLightsOn') : t('beatLightsOff');
+  }
+  beatLights.sync();
+}
+
+function setBeatLightsEnabled(enabled, { silent = false } = {}) {
+  state.beatLights = Boolean(enabled);
+  try {
+    localStorage.setItem('sorasound_beat_lights', String(state.beatLights));
+  } catch {}
+  updateBeatLightsUI();
+  if (!silent) {
+    showToast(state.beatLights ? t('beatLightsOnToast') : t('beatLightsOffToast'));
+  }
+}
+
 function applyTheme(themeId, { persist = true, notify = false } = {}) {
   const theme = getThemeById(themeId);
   state.theme = theme.id;
@@ -666,6 +841,7 @@ function applyLanguage() {
   if (els.karaokeModeGuide) els.karaokeModeGuide.textContent = t('karaokeModeGuide');
   if (els.karaokeBassBtn) els.karaokeBassBtn.textContent = t('karaokeBassBtn');
   if (els.karaokeCutLabel) els.karaokeCutLabel.textContent = t('karaokeCutLabel');
+  updateBeatLightsUI();
   updateLyricsVisibilityUI();
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
@@ -2055,6 +2231,7 @@ function updateLyricsVisibilityUI() {
 function setLyricsVisibility(visible, { silent = false } = {}) {
   state.showLyrics = Boolean(visible);
   localStorage.setItem('sorasound_show_lyrics', String(state.showLyrics));
+  updateBeatLightsUI();
   updateLyricsVisibilityUI();
   if (state.showLyrics) {
     renderLyrics();
@@ -2070,6 +2247,7 @@ function setLyricsVisibility(visible, { silent = false } = {}) {
 }
 
 function renderLyrics() {
+  updateBeatLightsUI();
   updateLyricsVisibilityUI();
   if (!els.lyricsBody) return;
   const track = player.currentTrack;
@@ -2571,6 +2749,7 @@ function openNowPlayingSheet() {
   els.nowPlayingSheet.classList.add('open');
   els.nowPlayingSheet.setAttribute('aria-hidden', 'false');
   renderQueue();
+  beatLights.sync();
   requestAnimationFrame(() => updateActiveLyricLine({ forceScroll: true }));
 }
 
@@ -2649,6 +2828,9 @@ function bindEvents() {
   });
   els.sheetOfflineBtn.addEventListener('click', () => {
     if (player.currentTrack) toggleOffline(player.currentTrack);
+  });
+  els.beatLightsBtn?.addEventListener('click', () => {
+    setBeatLightsEnabled(!state.beatLights);
   });
   els.lyricsToggleBtn?.addEventListener('click', () => {
     setLyricsVisibility(!state.showLyrics);
@@ -2739,6 +2921,7 @@ function bindEvents() {
   });
 
   player.addEventListener('trackchange', () => {
+    beatLights.sync();
     if (document.hidden) {
       needsForegroundSync = true;
       return;
@@ -2750,6 +2933,7 @@ function bindEvents() {
     scheduleAutoAiLyrics();
   });
   player.addEventListener('statechange', () => {
+    beatLights.sync();
     if (document.hidden) {
       needsForegroundSync = true;
       return;
