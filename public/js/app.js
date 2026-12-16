@@ -558,12 +558,14 @@ async function refreshOfflineSummary() {
     const { ids, totalBytes, tracksMeta } = await getOfflineSummary();
     state.offlineIds = ids;
     state.offlineBytes = totalBytes;
+    player.setOfflineIds(ids);
     if (state.tracks.length === 0 && tracksMeta.length > 0) {
       state.tracks = tracksMeta;
     }
   } catch {
     state.offlineIds = new Set();
     state.offlineBytes = 0;
+    player.setOfflineIds(state.offlineIds);
   }
 }
 
@@ -1796,8 +1798,10 @@ function updateNowPlayingUI() {
 
   updatePlayIcons();
   updateTransportSettingsUI();
-  renderLyrics();
-  renderQueue();
+  if (!document.hidden && els.nowPlayingSheet.classList.contains('open')) {
+    renderLyrics();
+    renderQueue();
+  }
 }
 
 function updateLyricsVisibilityUI() {
@@ -2328,6 +2332,7 @@ function openNowPlayingSheet() {
   if (!player.currentTrack) return;
   els.nowPlayingSheet.classList.add('open');
   els.nowPlayingSheet.setAttribute('aria-hidden', 'false');
+  renderQueue();
   requestAnimationFrame(() => updateActiveLyricLine({ forceScroll: true }));
 }
 
@@ -2480,7 +2485,26 @@ function bindEvents() {
     updateRuntimeUI();
   });
 
+  let needsForegroundSync = false;
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && needsForegroundSync) {
+      needsForegroundSync = false;
+      updateNowPlayingUI();
+      if (!isArtistDirectoryFilter()) {
+        renderTracks();
+      }
+      if (els.nowPlayingSheet.classList.contains('open')) {
+        renderLyrics();
+        renderQueue();
+      }
+    }
+  });
+
   player.addEventListener('trackchange', () => {
+    if (document.hidden) {
+      needsForegroundSync = true;
+      return;
+    }
     updateNowPlayingUI();
     if (!isArtistDirectoryFilter()) {
       renderTracks();
@@ -2488,13 +2512,26 @@ function bindEvents() {
     scheduleAutoAiLyrics();
   });
   player.addEventListener('statechange', () => {
+    if (document.hidden) {
+      needsForegroundSync = true;
+      return;
+    }
     updatePlayIcons();
     if (!isArtistDirectoryFilter()) {
       renderTracks();
     }
   });
-  player.addEventListener('timeupdate', updateTimeUI);
-  player.addEventListener('queuechange', renderQueue);
+  player.addEventListener('timeupdate', () => {
+    if (document.hidden) return;
+    updateTimeUI();
+  });
+  player.addEventListener('queuechange', () => {
+    if (document.hidden || !els.nowPlayingSheet.classList.contains('open')) {
+      needsForegroundSync = true;
+      return;
+    }
+    renderQueue();
+  });
   player.addEventListener('settingschange', updateTransportSettingsUI);
   player.addEventListener('sleepchange', updateTransportSettingsUI);
   player.addEventListener('error', (e) => showToast(e.detail?.message || 'Playback error'));
@@ -2505,14 +2542,20 @@ function bindEvents() {
     if (localTr) {
       localTr.playCount = (Number(localTr.playCount) || 0) + 1;
       if (state.activeFilter === 'all' || state.activeFilter === 'popular') {
-        renderTracks();
+        if (document.hidden) {
+          needsForegroundSync = true;
+        } else {
+          renderTracks();
+        }
       }
     }
-    apiJson(`/api/tracks/${encodeURIComponent(tr.id)}`, {
-      method: 'PATCH',
-      body: JSON.stringify({ incrementPlayCount: true }),
-    }).catch(() => {});
-    sendAnalyticsPing('play', tr);
+    if (navigator.onLine !== false) {
+      apiJson(`/api/tracks/${encodeURIComponent(tr.id)}`, {
+        method: 'PATCH',
+        body: JSON.stringify({ incrementPlayCount: true }),
+      }).catch(() => {});
+      sendAnalyticsPing('play', tr);
+    }
   });
 }
 

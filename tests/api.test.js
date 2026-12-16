@@ -1025,3 +1025,322 @@ test('sortTracksByReleaseYear orders newest years at the top and mixes artists o
   // Within 2026, the two Artist A tracks are separated by Artist C!
   assert.notEqual(mixed[0].artist, mixed[1].artist);
 });
+
+test('findNextPlayableIndex & findPrevPlayableIndex skip uncached tracks while offline and honor shuffle/repeat', async () => {
+  const { findNextPlayableIndex, findPrevPlayableIndex } = await import('../public/js/queueHelpers.js');
+  const queue = [
+    { id: 't1', artist: 'A' },
+    { id: 't2', artist: 'B' },
+    { id: 't3', artist: 'C' },
+    { id: 't4', artist: 'A' },
+    { id: 't5', artist: 'D' },
+  ];
+  const offlineIds = new Set(['t1', 't3', 't5']);
+
+  // Offline linear advance skips t2 and t4, wraps on repeat='all'
+  assert.equal(findNextPlayableIndex({ queue, currentIndex: 0, isOffline: true, offlineIds, repeat: 'all' }), 2);
+  assert.equal(findNextPlayableIndex({ queue, currentIndex: 2, isOffline: true, offlineIds, repeat: 'all' }), 4);
+  assert.equal(findNextPlayableIndex({ queue, currentIndex: 4, isOffline: true, offlineIds, repeat: 'all' }), 0);
+  assert.equal(findNextPlayableIndex({ queue, currentIndex: 4, isOffline: true, offlineIds, repeat: 'off' }), -1);
+
+  // Offline backward advance skips t4 and t2
+  assert.equal(findPrevPlayableIndex({ queue, currentIndex: 4, isOffline: true, offlineIds, repeat: 'all' }), 2);
+  assert.equal(findPrevPlayableIndex({ queue, currentIndex: 2, isOffline: true, offlineIds, repeat: 'all' }), 0);
+  assert.equal(findPrevPlayableIndex({ queue, currentIndex: 0, isOffline: true, offlineIds, repeat: 'all' }), 4);
+
+  // Offline shuffle only picks from cached tracks and avoids same artist when possible
+  const picked = findNextPlayableIndex({
+    queue,
+    currentIndex: 0,
+    shuffle: true,
+    isOffline: true,
+    offlineIds,
+    randomFn: () => 0.9,
+  });
+  assert.ok(picked === 2 || picked === 4, `Expected offline track index 2 or 4, got ${picked}`);
+
+  // skipIds circuit breaker skips failed tracks
+  assert.equal(
+    findNextPlayableIndex({
+      queue,
+      currentIndex: 0,
+      isOffline: true,
+      offlineIds,
+      skipIds: new Set(['t3']),
+      repeat: 'all',
+    }),
+    4
+  );
+});
+
+test('BackgroundAudioEngine handles offline 10-track queue, lock-screen pause/play, and video interruption recovery', async () => {
+  // Minimal browser-like harness for BackgroundAudioEngine
+  const prevGlobals = {
+    window: globalThis.window,
+    document: globalThis.document,
+    navigator: globalThis.navigator,
+    localStorage: globalThis.localStorage,
+    Audio: globalThis.Audio,
+    MediaMetadata: globalThis.MediaMetadata,
+    indexedDB: globalThis.indexedDB,
+    URL: globalThis.URL,
+  };
+
+  class MockAudio extends EventTarget {
+    constructor() {
+      super();
+      this._src = '';
+      this.preload = '';
+      this.playsInline = false;
+      this.playbackRate = 1;
+      this.paused = true;
+      this.ended = false;
+      this.muted = false;
+      this.volume = 1;
+      this.currentTime = 0;
+      this.duration = 180;
+      this.readyState = 4;
+      this.networkState = 1;
+      this.error = null;
+      this.attrs = {};
+      this.playCalls = 0;
+      this.failNextPlayOnce = false;
+    }
+    set src(val) {
+      this._src = val;
+      this.ended = false;
+      this.error = null;
+      this.networkState = val ? 1 : 3;
+      this.readyState = val ? 4 : 0;
+    }
+    get src() {
+      return this._src;
+    }
+    setAttribute(k, v) {
+      this.attrs[k] = v;
+    }
+    removeAttribute(k) {
+      if (k === 'src') this.src = '';
+      delete this.attrs[k];
+    }
+    load() {
+      this.readyState = this._src ? 4 : 0;
+    }
+    play() {
+      this.playCalls += 1;
+      if (this.failNextPlayOnce) {
+        this.failNextPlayOnce = false;
+        this.paused = true;
+        return Promise.reject(new Error('Simulated lock-screen stale decoder'));
+      }
+      this.paused = false;
+      this.ended = false;
+      this.dispatchEvent(new Event('play'));
+      this.dispatchEvent(new Event('playing'));
+      return Promise.resolve();
+    }
+    pause() {
+      const wasPlaying = !this.paused;
+      this.paused = true;
+      if (wasPlaying) {
+        this.dispatchEvent(new Event('pause'));
+      }
+    }
+  }
+
+  const offlineBlobs = new Map();
+  for (let i = 1; i <= 10; i += 1) {
+    if (i === 5) continue; // Track 5 is intentionally NOT cached offline!
+    offlineBlobs.set(`tr-${i}`, {
+      id: `tr-${i}`,
+      audioBlob: new Blob([`fake-mp3-data-${i}`], { type: 'audio/mpeg' }),
+      coverBlob: null,
+      sizeBytes: 1024,
+    });
+  }
+
+  const mockIdb = {
+    open() {
+      const req = {};
+      queueMicrotask(() => {
+        req.result = {
+          objectStoreNames: { contains: () => true },
+          transaction: () => ({
+            objectStore: () => ({
+              get(id) {
+                const gReq = {};
+                queueMicrotask(() => {
+                  gReq.result = offlineBlobs.get(id) || null;
+                  gReq.onsuccess?.();
+                });
+                return gReq;
+              },
+            }),
+          }),
+        };
+        req.onsuccess?.();
+      });
+      return req;
+    },
+  };
+
+  const mediaActions = new Map();
+  const audioSession = new EventTarget();
+  audioSession.type = 'auto';
+  audioSession.state = 'inactive';
+
+  const docTarget = new EventTarget();
+  docTarget.hidden = false;
+  docTarget.body = { appendChild() {} };
+  docTarget.createElement = () => ({
+    style: {},
+    setAttribute() {},
+    appendChild() {},
+  });
+
+  const winTarget = new EventTarget();
+  winTarget.location = { origin: 'https://lsten-music.vercel.app' };
+  winTarget.setTimeout = setTimeout;
+
+  const store = new Map();
+  const nav = {
+    onLine: false, // Simulate offline phone!
+    audioSession,
+    mediaSession: {
+      playbackState: 'none',
+      metadata: null,
+      setActionHandler(action, fn) {
+        mediaActions.set(action, fn);
+      },
+      setPositionState() {},
+    },
+  };
+
+  let blobCounter = 0;
+  const revokedUrls = [];
+  const origCreateObj = URL.createObjectURL;
+  const origRevokeObj = URL.revokeObjectURL;
+
+  globalThis.window = winTarget;
+  globalThis.document = docTarget;
+  Object.defineProperty(globalThis, 'navigator', { value: nav, configurable: true });
+  globalThis.localStorage = {
+    getItem: (k) => (store.has(k) ? store.get(k) : null),
+    setItem: (k, v) => store.set(k, String(v)),
+  };
+  globalThis.Audio = MockAudio;
+  globalThis.MediaMetadata = class MediaMetadata {
+    constructor(init) {
+      Object.assign(this, init);
+    }
+  };
+  globalThis.indexedDB = mockIdb;
+  URL.createObjectURL = () => `blob:mock-${++blobCounter}`;
+  URL.revokeObjectURL = (u) => revokedUrls.push(u);
+
+  try {
+    const { BackgroundAudioEngine } = await import(`../public/js/player.js?test=${Date.now()}`);
+    const engine = new BackgroundAudioEngine();
+    assert.equal(audioSession.type, 'playback', 'AudioSession type should be configured as playback');
+
+    const queue = Array.from({ length: 10 }, (_, idx) => ({
+      id: `tr-${idx + 1}`,
+      title: `Song ${idx + 1}`,
+      artist: `Artist ${idx + 1}`,
+      duration: 180,
+      audioUrl: `https://cloud.example/tr-${idx + 1}.mp3`,
+    }));
+    engine.setOfflineIds(new Set([...offlineBlobs.keys()]));
+
+    // 1) Offline 10-track continuous playback: should play tr-1..tr-4, skip uncached tr-5, and keep going to tr-10!
+    await engine.setQueue(queue, 'tr-1');
+    assert.equal(engine.currentTrack.id, 'tr-1');
+    assert.equal(engine.isPlaying, true);
+    assert.ok(engine.mainAudio.src.startsWith('blob:mock-'), 'Track 1 should play from offline blob');
+
+    const playedIds = [engine.currentTrack.id];
+    for (let step = 0; step < 8; step += 1) {
+      // Allow background pre-stager to prepare next offline blob
+      await new Promise((r) => setTimeout(r, 15));
+      assert.ok(engine.preloadedNext, `Next offline track should be pre-staged before step ${step + 1} ends`);
+      engine.mainAudio.ended = true;
+      engine.mainAudio.dispatchEvent(new Event('ended'));
+      await new Promise((r) => setTimeout(r, 20));
+      playedIds.push(engine.currentTrack.id);
+      assert.equal(engine.isPlaying, true, `Should stay playing after advancing to ${engine.currentTrack.id}`);
+    }
+    assert.deepEqual(
+      playedIds,
+      ['tr-1', 'tr-2', 'tr-3', 'tr-4', 'tr-6', 'tr-7', 'tr-8', 'tr-9', 'tr-10'],
+      'Must advance through all 9 cached offline tracks smoothly and skip uncached tr-5 without stopping'
+    );
+    assert.ok(revokedUrls.length >= 7, 'Old blob URLs must be revoked to prevent mobile RAM exhaustion');
+
+    // 2) Lock-screen Pause -> Play (including stale decoder recovery + non-toggling MediaSession play)
+    docTarget.hidden = true;
+    engine.mainAudio.currentTime = 42;
+    mediaActions.get('pause')();
+    assert.equal(engine.isPlaying, false);
+    assert.equal(engine.userPaused, true);
+    assert.equal(nav.mediaSession.playbackState, 'paused');
+
+    // Simulate OS reclaiming decoder while paused on lock screen so initial play() rejects once
+    engine.mainAudio.failNextPlayOnce = true;
+    await mediaActions.get('play')();
+    assert.equal(engine.isPlaying, true, 'Lock-screen play must recover and resume playback without opening app');
+    assert.equal(nav.mediaSession.playbackState, 'playing');
+
+    // Calling MediaSession 'play' again while already playing must NOT toggle it back to paused!
+    await mediaActions.get('play')();
+    assert.equal(engine.isPlaying, true, 'Duplicate MediaSession play action must never toggle back to pause');
+
+    // Calling MediaSession 'stop' (OEM lock screens) must pause without losing position
+    mediaActions.get('stop')();
+    assert.equal(engine.isPlaying, false);
+    assert.ok(engine._lastKnownTime >= 40, 'Stop action should preserve playback position for lock-screen resume');
+    await mediaActions.get('play')();
+    assert.equal(engine.isPlaying, true);
+
+    // 3) External app video interruption -> automatic sound resume
+    // Simulate OS involuntarily pausing audio when user watches a video in another app
+    engine.mainAudio.paused = true;
+    engine.mainAudio.dispatchEvent(new Event('pause'));
+    assert.equal(engine.interruptedBySystem, true, 'Involuntary OS pause must flag interruptedBySystem');
+    assert.equal(engine.userPaused, false);
+
+    // 3a) iOS AudioSession returns to 'active' -> resumes automatically
+    audioSession.state = 'active';
+    audioSession.dispatchEvent(new Event('statechange'));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(engine.isPlaying, true, 'Audio must auto-resume when AudioSession returns to active');
+
+    // 3b) External video pauses audio again, then user returns to app (visibilitychange -> visible)
+    engine.mainAudio.paused = true;
+    engine.mainAudio.dispatchEvent(new Event('pause'));
+    assert.equal(engine.interruptedBySystem, true);
+    docTarget.hidden = false;
+    docTarget.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(engine.isPlaying, true, 'Audio must auto-resume when returning to app after external video');
+
+    // 3c) Intentional user pause must NEVER auto-resume on visibilitychange
+    engine.pause({ byUser: true });
+    assert.equal(engine.userPaused, true);
+    assert.equal(engine.interruptedBySystem, false);
+    docTarget.hidden = true;
+    docTarget.hidden = false;
+    docTarget.dispatchEvent(new Event('visibilitychange'));
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(engine.isPlaying, false, 'Intentional user pause must stay paused when returning to foreground');
+  } finally {
+    URL.createObjectURL = origCreateObj;
+    URL.revokeObjectURL = origRevokeObj;
+    globalThis.window = prevGlobals.window;
+    globalThis.document = prevGlobals.document;
+    Object.defineProperty(globalThis, 'navigator', { value: prevGlobals.navigator, configurable: true });
+    globalThis.localStorage = prevGlobals.localStorage;
+    globalThis.Audio = prevGlobals.Audio;
+    globalThis.MediaMetadata = prevGlobals.MediaMetadata;
+    globalThis.indexedDB = prevGlobals.indexedDB;
+  }
+});

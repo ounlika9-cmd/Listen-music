@@ -4,8 +4,9 @@ const STORE_NAME = 'tracks';
 const CACHE_KEY = 'sorasound_cached_library_v1';
 
 const offlineCoverUrlCache = new Map();
+let sharedDbPromise = null;
 
-function openDb() {
+function openDbFresh() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, DB_VERSION);
     req.onupgradeneeded = () => {
@@ -14,9 +15,53 @@ function openDb() {
         db.createObjectStore(STORE_NAME, { keyPath: 'id' });
       }
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
+    req.onsuccess = () => {
+      const db = req.result;
+      db.onclose = () => {
+        sharedDbPromise = null;
+      };
+      db.onversionchange = () => {
+        try {
+          db.close();
+        } catch {
+          // Ignore close error
+        }
+        sharedDbPromise = null;
+      };
+      resolve(db);
+    };
+    req.onerror = () => {
+      sharedDbPromise = null;
+      reject(req.error);
+    };
   });
+}
+
+function getDb() {
+  if (!sharedDbPromise) {
+    sharedDbPromise = openDbFresh().catch((err) => {
+      sharedDbPromise = null;
+      throw err;
+    });
+  }
+  return sharedDbPromise;
+}
+
+/**
+ * Runs an IndexedDB operation against the persistent connection and automatically
+ * reconnects once if mobile WebKit/Chrome closed the connection while backgrounded.
+ */
+async function withDb(operation) {
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const db = await getDb();
+      return await operation(db);
+    } catch (err) {
+      sharedDbPromise = null;
+      if (attempt === 1) throw err;
+    }
+  }
+  return null;
 }
 
 export async function requestPersistentStorage() {
@@ -86,7 +131,7 @@ export async function saveTrackOffline(track) {
   const proxyAudioUrl = `/api/stream/${encodeURIComponent(track.id)}?proxy=1`;
   const audioSrc = track.audioUrl || proxyAudioUrl;
   const audioBlob = await fetchBlobWithFallback(audioSrc, proxyAudioUrl);
-  if (!audioBlob) {
+  if (!audioBlob || audioBlob.size === 0) {
     throw new Error('Failed to download audio for offline playback');
   }
 
@@ -99,32 +144,34 @@ export async function saveTrackOffline(track) {
     coverBlob = null;
   }
 
-  const db = await openDb();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).put({
-      id: track.id,
-      trackMeta: {
-        id: track.id,
-        title: track.title,
-        artist: track.artist,
-        album: track.album,
-        duration: track.duration,
-        bitrate: track.bitrate,
-        sizeBytes: track.sizeBytes,
-        favorite: Boolean(track.favorite),
-        lyrics: track.lyrics || null,
-        createdAt: track.createdAt,
-      },
-      audioBlob,
-      coverBlob,
-      sizeBytes: audioBlob.size + (coverBlob?.size || 0),
-      savedAt: Date.now(),
-    });
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  await withDb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).put({
+          id: track.id,
+          trackMeta: {
+            id: track.id,
+            title: track.title,
+            artist: track.artist,
+            album: track.album,
+            duration: track.duration,
+            bitrate: track.bitrate,
+            sizeBytes: track.sizeBytes,
+            favorite: Boolean(track.favorite),
+            lyrics: track.lyrics || null,
+            createdAt: track.createdAt,
+          },
+          audioBlob,
+          coverBlob,
+          sizeBytes: audioBlob.size + (coverBlob?.size || 0),
+          savedAt: Date.now(),
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB write aborted'));
+      })
+  );
 
   if (coverBlob) {
     const prev = offlineCoverUrlCache.get(track.id);
@@ -134,14 +181,20 @@ export async function saveTrackOffline(track) {
 }
 
 export async function getOfflineTrack(id) {
-  const db = await openDb();
-  const record = await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).get(id);
-    req.onsuccess = () => resolve(req.result || null);
-    req.onerror = () => reject(req.error);
-  });
-  db.close();
+  if (!id) return null;
+  const record = await withDb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).get(id);
+        req.onsuccess = () => resolve(req.result || null);
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB read aborted'));
+      })
+  );
+  if (!record || !record.audioBlob || record.audioBlob.size === 0) {
+    return null;
+  }
   return record;
 }
 
@@ -152,37 +205,53 @@ export async function deleteOfflineTrack(id) {
     offlineCoverUrlCache.delete(id);
   }
 
-  const db = await openDb();
-  await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readwrite');
-    tx.objectStore(STORE_NAME).delete(id);
-    tx.oncomplete = () => resolve();
-    tx.onerror = () => reject(tx.error);
-  });
-  db.close();
+  await withDb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        tx.objectStore(STORE_NAME).delete(id);
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB delete aborted'));
+      })
+  );
 }
 
+/**
+ * Streams through IndexedDB using a cursor (1 record at a time) instead of `getAll()`
+ * so large offline libraries (hundreds of MB of MP3 blobs) never spike mobile RAM.
+ */
 export async function getOfflineSummary() {
-  const db = await openDb();
-  const records = await new Promise((resolve, reject) => {
-    const tx = db.transaction(STORE_NAME, 'readonly');
-    const req = tx.objectStore(STORE_NAME).getAll();
-    req.onsuccess = () => resolve(req.result || []);
-    req.onerror = () => reject(req.error);
-  });
-  db.close();
-
   const ids = new Set();
   const tracksMeta = [];
   let totalBytes = 0;
 
-  for (const r of records) {
-    ids.add(r.id);
-    totalBytes += r.sizeBytes || 0;
-    if (r.trackMeta) tracksMeta.push(r.trackMeta);
-    if (r.coverBlob && !offlineCoverUrlCache.has(r.id)) {
-      offlineCoverUrlCache.set(r.id, URL.createObjectURL(r.coverBlob));
-    }
-  }
+  await withDb(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const req = tx.objectStore(STORE_NAME).openCursor();
+        req.onsuccess = () => {
+          const cursor = req.result;
+          if (!cursor) {
+            resolve();
+            return;
+          }
+          const r = cursor.value;
+          if (r && r.id && r.audioBlob && r.audioBlob.size > 0) {
+            ids.add(r.id);
+            totalBytes += r.sizeBytes || r.audioBlob.size || 0;
+            if (r.trackMeta) tracksMeta.push(r.trackMeta);
+            if (r.coverBlob && !offlineCoverUrlCache.has(r.id)) {
+              offlineCoverUrlCache.set(r.id, URL.createObjectURL(r.coverBlob));
+            }
+          }
+          cursor.continue();
+        };
+        req.onerror = () => reject(req.error);
+        tx.onabort = () => reject(tx.error || new Error('IndexedDB cursor aborted'));
+      })
+  );
+
   return { ids, totalBytes, tracksMeta };
 }

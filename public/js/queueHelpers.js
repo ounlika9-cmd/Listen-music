@@ -363,3 +363,107 @@ export function sortTracksByReleaseYear(tracks, { mixArtists = false } = {}) {
 
   return output;
 }
+
+/**
+ * Determines the next playable index in a queue, optionally restricting to
+ * cached offline tracks when the device is offline and skipping tracks in `skipIds`.
+ */
+export function findNextPlayableIndex({
+  queue = [],
+  currentIndex = -1,
+  shuffle = false,
+  repeat = 'all',
+  isOffline = false,
+  offlineIds = null,
+  skipIds = null,
+  randomFn = Math.random,
+} = {}) {
+  if (!Array.isArray(queue) || queue.length === 0) return -1;
+
+  const filterOffline = Boolean(isOffline && offlineIds && offlineIds.size > 0);
+  const isPlayable = (idx) => {
+    const tr = queue[idx];
+    if (!tr) return false;
+    if (skipIds && skipIds.has(tr.id)) return false;
+    if (filterOffline && !offlineIds.has(tr.id)) return false;
+    return true;
+  };
+
+  if (shuffle && queue.length > 1) {
+    const currentArtist =
+      currentIndex >= 0 && currentIndex < queue.length
+        ? normalizeArtistKey(queue[currentIndex]?.artist)
+        : '';
+    const otherArtistIndices = [];
+    const fallbackIndices = [];
+    for (let i = 0; i < queue.length; i += 1) {
+      if (i === currentIndex || !isPlayable(i)) continue;
+      fallbackIndices.push(i);
+      if (normalizeArtistKey(queue[i]?.artist) !== currentArtist) {
+        otherArtistIndices.push(i);
+      }
+    }
+    const pool = otherArtistIndices.length > 0 ? otherArtistIndices : fallbackIndices;
+    if (pool.length > 0) {
+      const r = Math.min(0.999999, Math.max(0, Number(randomFn()) || 0));
+      return pool[Math.floor(r * pool.length)];
+    }
+    if (
+      repeat === 'all' &&
+      currentIndex >= 0 &&
+      currentIndex < queue.length &&
+      isPlayable(currentIndex)
+    ) {
+      return currentIndex;
+    }
+    return -1;
+  }
+
+  for (let i = Math.max(0, currentIndex + 1); i < queue.length; i += 1) {
+    if (isPlayable(i)) return i;
+  }
+
+  if (repeat === 'all') {
+    const limit = currentIndex >= 0 ? Math.min(currentIndex + 1, queue.length) : queue.length;
+    for (let i = 0; i < limit; i += 1) {
+      if (isPlayable(i)) return i;
+    }
+  }
+
+  return -1;
+}
+
+/**
+ * Determines the previous playable index in a queue, skipping uncached tracks while offline.
+ */
+export function findPrevPlayableIndex({
+  queue = [],
+  currentIndex = -1,
+  repeat = 'all',
+  isOffline = false,
+  offlineIds = null,
+  skipIds = null,
+} = {}) {
+  if (!Array.isArray(queue) || queue.length === 0) return -1;
+
+  const filterOffline = Boolean(isOffline && offlineIds && offlineIds.size > 0);
+  const isPlayable = (idx) => {
+    const tr = queue[idx];
+    if (!tr) return false;
+    if (skipIds && skipIds.has(tr.id)) return false;
+    if (filterOffline && !offlineIds.has(tr.id)) return false;
+    return true;
+  };
+
+  for (let i = currentIndex - 1; i >= 0; i -= 1) {
+    if (isPlayable(i)) return i;
+  }
+
+  if (repeat === 'all') {
+    for (let i = queue.length - 1; i >= Math.max(0, currentIndex); i -= 1) {
+      if (isPlayable(i)) return i;
+    }
+  }
+
+  return -1;
+}
