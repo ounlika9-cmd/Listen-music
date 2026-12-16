@@ -1,7 +1,21 @@
 export const THEME_STORAGE_KEY = 'sorasound_theme';
-export const DEFAULT_THEME_ID = 'amber';
+export const DEFAULT_THEME_ID = 'christmas';
 
 export const APP_THEMES = [
+  {
+    id: 'christmas',
+    mode: 'light',
+    hasSnow: true,
+    hasChristmasDecor: true,
+    themeColor: '#C81E3A',
+    bg: '#fff8f8',
+    surface: '#ffffff',
+    accent: '#dc2626',
+    accent2: '#ef4444',
+    secondary: '#16a34a',
+    nameKey: 'themeChristmasName',
+    descKey: 'themeChristmasDesc',
+  },
   {
     id: 'amber',
     mode: 'dark',
@@ -61,20 +75,6 @@ export const APP_THEMES = [
     secondary: '#0ea5e9',
     nameKey: 'themeDaylightName',
     descKey: 'themeDaylightDesc',
-  },
-  {
-    id: 'christmas',
-    mode: 'light',
-    hasSnow: true,
-    hasChristmasDecor: true,
-    themeColor: '#C81E3A',
-    bg: '#fff8f8',
-    surface: '#ffffff',
-    accent: '#dc2626',
-    accent2: '#ef4444',
-    secondary: '#16a34a',
-    nameKey: 'themeChristmasName',
-    descKey: 'themeChristmasDesc',
   },
 ];
 

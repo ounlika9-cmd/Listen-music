@@ -809,6 +809,8 @@ test('App color themes provide 6 validated palettes including Christmas snow wit
   const { TRANSLATIONS } = await import('../public/js/i18n.js');
 
   assert.equal(APP_THEMES.length, 6);
+  assert.equal(DEFAULT_THEME_ID, 'christmas');
+  assert.equal(APP_THEMES[0].id, 'christmas');
   assert.equal(normalizeThemeId('OCEAN'), 'ocean');
   assert.equal(normalizeThemeId('CHRISTMAS'), 'christmas');
   assert.equal(normalizeThemeId('unknown-theme'), DEFAULT_THEME_ID);

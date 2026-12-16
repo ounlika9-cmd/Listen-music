@@ -1,12 +1,12 @@
 <!DOCTYPE html>
-<html lang="km">
+<html lang="km" data-theme="christmas">
   <head>
     <meta charset="UTF-8" />
     <meta
       name="viewport"
       content="width=device-width, initial-scale=1.0, maximum-scale=1.0, viewport-fit=cover"
     />
-    <meta name="theme-color" content="#090B10" />
+    <meta name="theme-color" content="#C81E3A" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
     <meta name="apple-mobile-web-app-title" content="ស្តាប់តន្ត្រី" />
@@ -27,16 +27,16 @@
     <script>
       (function () {
         try {
-          var saved = localStorage.getItem('sorasound_theme') || 'amber';
+          var saved = localStorage.getItem('sorasound_theme') || 'christmas';
           var map = {
+            christmas: '#C81E3A',
             amber: '#090B10',
             ocean: '#060D18',
             rose: '#120812',
             emerald: '#06110D',
             daylight: '#F4F6FB',
-            christmas: '#C81E3A',
           };
-          var id = map[saved] ? saved : 'amber';
+          var id = map[saved] ? saved : 'christmas';
           document.documentElement.dataset.theme = id;
           var meta = document.querySelector('meta[name="theme-color"]');
           if (meta) meta.setAttribute('content', map[id]);
