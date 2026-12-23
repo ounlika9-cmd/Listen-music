@@ -973,6 +973,94 @@ function openTrackPlaylistPicker(track) {
   openModal(t('addToPlaylist'), buttons);
 }
 
+function openTrackInstrumentalModal(track) {
+  const km = i18n.lang === 'km';
+  const statusEl = el('p', {
+    style: 'margin:0 0 12px;font-size:0.86rem;color:var(--text-muted);',
+    textContent: track.hasInstrumental
+      ? km
+        ? '✨ បទនេះមានភ្លេងសុទ្ធ 100% ស្ទូឌីយោរួចហើយ (ពេលអ្នកប្រើចុចខារ៉ាអូខេ នឹងលេងភ្លេងសុទ្ធនេះដោយផ្ទាល់)។'
+        : '✨ Studio 100% Instrumental track is attached (Karaoke mode plays it directly).'
+      : km
+        ? 'មិនទាន់មានភ្លេងសុទ្ធទេ (បច្ចុប្បន្នប្រើ STFT Auto)។ បញ្ចូលឯកសារភ្លេងសុទ្ធ (MP3/M4A/WAV) ខាងក្រោម៖'
+        : 'No Studio Instrumental attached yet (using STFT Auto). Upload an instrumental MP3/M4A/WAV below:',
+  });
+
+  const fileInput = el('input', {
+    type: 'file',
+    accept: 'audio/*',
+    className: 'input-field',
+    style: 'margin-bottom:10px;padding:8px;',
+  });
+
+  const uploadBtn = el('button', {
+    type: 'button',
+    className: 'btn btn-primary',
+    textContent: km ? '⬆️ បញ្ចូល / ប្តូរភ្លេងសុទ្ធ' : '⬆️ Upload Instrumental',
+    onClick: async () => {
+      const file = fileInput.files?.[0];
+      if (!file) {
+        showToast(km ? 'សូមជ្រើសរើសឯកសារភ្លេងសុទ្ធជាមុន!' : 'Please select an audio file first!');
+        return;
+      }
+      uploadBtn.disabled = true;
+      uploadBtn.textContent = km ? 'កំពុងបញ្ចូល...' : 'Uploading...';
+      try {
+        const fd = new FormData();
+        fd.append('file', file);
+        await apiJson(`/api/tracks/${encodeURIComponent(track.id)}/instrumental`, {
+          method: 'POST',
+          body: fd,
+        });
+        closeModal();
+        showToast(km ? '✨ បានបញ្ចូលភ្លេងសុទ្ធ 100% រួចរាល់!' : '✨ Studio Instrumental uploaded!');
+        await refreshLibrary();
+      } catch (err) {
+        showToast(err.message);
+        uploadBtn.disabled = false;
+        uploadBtn.textContent = km ? '⬆️ បញ្ចូល / ប្តូរភ្លេងសុទ្ធ' : '⬆️ Upload Instrumental';
+      }
+    },
+  });
+
+  const nodes = [statusEl, fileInput, uploadBtn];
+
+  if (track.hasInstrumental && track.instrumentalUrl) {
+    nodes.push(
+      el('button', {
+        type: 'button',
+        className: 'modal-action-btn',
+        textContent: km ? '▶ ស្តាប់សាកល្បងភ្លេងសុទ្ធ' : '▶ Preview Instrumental',
+        onClick: () => {
+          els.previewAudio.src = track.instrumentalUrl;
+          els.previewAudio.classList.remove('hidden');
+          els.previewAudio.play().catch(() => {});
+        },
+      }),
+      el('button', {
+        type: 'button',
+        className: 'modal-action-btn',
+        style: 'color:#f87171;',
+        textContent: km ? '🗑️ លុបភ្លេងសុទ្ធចេញ' : '🗑️ Remove Instrumental',
+        onClick: async () => {
+          try {
+            await apiJson(`/api/tracks/${encodeURIComponent(track.id)}/instrumental`, {
+              method: 'DELETE',
+            });
+            closeModal();
+            showToast(km ? 'បានលុបភ្លេងសុទ្ធចេញ' : 'Instrumental removed');
+            await refreshLibrary();
+          } catch (err) {
+            showToast(err.message);
+          }
+        },
+      })
+    );
+  }
+
+  openModal(`${km ? '🎤 ភ្លេងសុទ្ធ' : '🎤 Studio Instrumental'} · ${track.title}`, nodes);
+}
+
 function renderTracks() {
   if (!els.trackList) return;
   const filtered = getFilteredAdminTracks();
@@ -998,7 +1086,7 @@ function renderTracks() {
         el('div', { className: 'admin-track-meta' }, [
           el('strong', { textContent: tr.title }),
           el('span', {
-            textContent: `${tr.artist || '—'} · ${formatDuration(tr.duration)} · ${formatMb(tr.sizeBytes)}`,
+            textContent: `${tr.artist || '—'} · ${formatDuration(tr.duration)} · ${formatMb(tr.sizeBytes)}${tr.hasInstrumental ? ' · ✨ ភ្លេងសុទ្ធ' : ''}`,
           }),
         ]),
       ]),
@@ -1013,6 +1101,14 @@ function renderTracks() {
             els.previewAudio.classList.remove('hidden');
             els.previewAudio.play().catch(() => {});
           },
+        }),
+        el('button', {
+          type: 'button',
+          className: `admin-mini-btn ${tr.hasInstrumental ? 'active' : ''}`,
+          style: tr.hasInstrumental ? 'border-color:rgba(16,185,129,0.65);color:#34d399;' : '',
+          textContent: '🎤',
+          title: i18n.lang === 'km' ? 'ដាក់ភ្លេងសុទ្ធខារ៉ាអូខេ' : 'Studio Instrumental',
+          onClick: () => openTrackInstrumentalModal(tr),
         }),
         el('button', {
           type: 'button',

@@ -71,6 +71,12 @@ import {
   saveIntroAudio,
   updateIntroSettings,
 } from '../introStore.js';
+import {
+  deleteTrackInstrumental,
+  getInstrumentalEntry,
+  resolveInstrumentalPublicUrl,
+  saveTrackInstrumental,
+} from '../instrumentalStore.js';
 
 const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.webm', '.opus']);
 
@@ -737,6 +743,47 @@ export function createApiRouter() {
     }
   });
 
+  router.post(
+    '/tracks/:id/instrumental',
+    requireWritePasscode,
+    upload.single('file'),
+    async (req, res, next) => {
+      try {
+        const track = await getTrackById(req.params.id);
+        if (!track) {
+          if (req.file?.path) await fsPromises.unlink(req.file.path).catch(() => {});
+          res.status(404).json({ error: 'Track not found' });
+          return;
+        }
+        if (!req.file) {
+          res.status(400).json({ error: 'No instrumental audio file provided' });
+          return;
+        }
+        await saveTrackInstrumental(track.id, req.file);
+        const updated = await getTrackById(track.id);
+        res.json({ track: updated });
+      } catch (err) {
+        if (req.file?.path) await fsPromises.unlink(req.file.path).catch(() => {});
+        next(err);
+      }
+    }
+  );
+
+  router.delete('/tracks/:id/instrumental', requireWritePasscode, async (req, res, next) => {
+    try {
+      const track = await getTrackById(req.params.id);
+      if (!track) {
+        res.status(404).json({ error: 'Track not found' });
+        return;
+      }
+      await deleteTrackInstrumental(track.id);
+      const updated = await getTrackById(track.id);
+      res.json({ track: updated });
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.get('/stream/:id', async (req, res, next) => {
     try {
       const track = await getTrackById(req.params.id);
@@ -751,16 +798,33 @@ export function createApiRouter() {
         res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
       }
 
-      if (track.audioPath) {
-        const ext = path.extname(track.audioPath.split('?')[0]).toLowerCase() || '.mp3';
+      let activeAudioPath = track.audioPath;
+      let activeFileName = track.fileName;
+      let instEntry = null;
+      if (req.query.instrumental === '1') {
+        instEntry = await getInstrumentalEntry(track.id);
+        if (!instEntry) {
+          res.status(404).json({ error: 'Instrumental track not found' });
+          return;
+        }
+        activeAudioPath = instEntry.storagePath || null;
+        activeFileName = instEntry.localFileName || null;
+      }
+
+      if (activeAudioPath) {
+        const ext = path.extname(activeAudioPath.split('?')[0]).toLowerCase() || '.mp3';
         const downloadName =
-          req.query.download === '1' ? `${track.title || 'track'}${ext}` : undefined;
-        const publicUrl = getPublicStorageUrl(track.audioPath, { downloadFileName: downloadName });
+          req.query.download === '1'
+            ? `${track.title || 'track'}${instEntry ? ' (Instrumental)' : ''}${ext}`
+            : undefined;
+        const publicUrl = instEntry
+          ? resolveInstrumentalPublicUrl(instEntry, { downloadFileName: downloadName })
+          : getPublicStorageUrl(activeAudioPath, { downloadFileName: downloadName });
         if (publicUrl) {
           const shouldProxy =
             req.query.proxy === '1' ||
             isKaraoke ||
-            (Boolean(downloadName) && /^https?:\/\//i.test(track.audioPath));
+            (Boolean(downloadName) && /^https?:\/\//i.test(activeAudioPath));
           if (shouldProxy) {
             const upstreamHeaders = {};
             if (req.headers.range) {
@@ -809,12 +873,12 @@ export function createApiRouter() {
         }
       }
 
-      if (!track.fileName) {
+      if (!activeFileName) {
         res.status(404).json({ error: 'Audio file missing' });
         return;
       }
 
-      const filePath = path.join(AUDIO_DIR, path.basename(track.fileName));
+      const filePath = path.join(AUDIO_DIR, path.basename(activeFileName));
       if (!fs.existsSync(filePath)) {
         res.status(404).json({ error: 'Audio file missing from disk' });
         return;

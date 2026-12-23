@@ -10,6 +10,11 @@ import {
   removeFromSupabaseStorage,
 } from './supabaseClient.js';
 import { findAutoTargetPlaylistIds } from './autoPlaylistRouter.js';
+import {
+  attachInstrumentalFields,
+  deleteTrackInstrumental,
+  readInstrumentalMap,
+} from './instrumentalStore.js';
 
 const DEFAULT_LIBRARY = {
   tracks: [],
@@ -53,6 +58,8 @@ function mapLocalTrack(track) {
     releaseDate,
     releaseYear,
     lyrics: track.lyrics || null,
+    hasInstrumental: Boolean(track.hasInstrumental),
+    instrumentalUrl: track.instrumentalUrl || null,
     audioUrl: `/api/stream/${encodeURIComponent(track.id)}`,
     coverUrl: `/api/cover/${encodeURIComponent(track.id)}`,
   };
@@ -79,6 +86,8 @@ function mapDbTrack(row) {
     favorite: Boolean(row.favorite),
     playCount: Number(row.play_count) || 0,
     lyrics: row.lyrics || null,
+    hasInstrumental: false,
+    instrumentalUrl: null,
     createdAt: row.created_at,
     audioUrl: row.audio_path
       ? getPublicStorageUrl(row.audio_path)
@@ -104,7 +113,7 @@ async function fetchAllRows(buildQuery, pageSize = 1000) {
 export async function readLibrary() {
   if (isSupabaseConfigured()) {
     const client = getSupabaseReadClient();
-    const [trackRows, playlistRows, linkRows] = await Promise.all([
+    const [trackRows, playlistRows, linkRows, instMap] = await Promise.all([
       fetchAllRows((from, to) =>
         client.from('tracks').select('*').order('created_at', { ascending: false }).range(from, to)
       ),
@@ -119,6 +128,7 @@ export async function readLibrary() {
           .order('added_at', { ascending: true })
           .range(from, to)
       ),
+      readInstrumentalMap().catch(() => ({})),
     ]);
 
     const trackIdsByPlaylist = new Map();
@@ -129,7 +139,7 @@ export async function readLibrary() {
     }
 
     return {
-      tracks: trackRows.map(mapDbTrack),
+      tracks: trackRows.map((row) => attachInstrumentalFields(mapDbTrack(row), instMap)),
       playlists: playlistRows.map((pl) => ({
         id: pl.id,
         name: pl.name,
@@ -141,10 +151,15 @@ export async function readLibrary() {
 
   ensureStorageDirs();
   try {
-    const raw = await fs.readFile(LIBRARY_PATH, 'utf8');
+    const [raw, instMap] = await Promise.all([
+      fs.readFile(LIBRARY_PATH, 'utf8'),
+      readInstrumentalMap().catch(() => ({})),
+    ]);
     const parsed = JSON.parse(raw);
     return {
-      tracks: (Array.isArray(parsed.tracks) ? parsed.tracks : []).map(mapLocalTrack),
+      tracks: (Array.isArray(parsed.tracks) ? parsed.tracks : []).map((tr) =>
+        attachInstrumentalFields(mapLocalTrack(tr), instMap)
+      ),
       playlists: Array.isArray(parsed.playlists) ? parsed.playlists : [],
     };
   } catch (err) {
@@ -261,9 +276,12 @@ export async function addTrack(track) {
 export async function getTrackById(id) {
   if (isSupabaseConfigured()) {
     const client = getSupabaseReadClient();
-    const { data, error } = await client.from('tracks').select('*').eq('id', id).maybeSingle();
+    const [{ data, error }, instMap] = await Promise.all([
+      client.from('tracks').select('*').eq('id', id).maybeSingle(),
+      readInstrumentalMap().catch(() => ({})),
+    ]);
     if (error) throw new Error(error.message);
-    return data ? mapDbTrack(data) : null;
+    return data ? attachInstrumentalFields(mapDbTrack(data), instMap) : null;
   }
 
   const lib = await readLibrary();
@@ -376,6 +394,7 @@ export async function deleteTrack(id) {
     if (delErr) throw new Error(delErr.message);
 
     await removeFromSupabaseStorage([current.audio_path, current.cover_path]);
+    await deleteTrackInstrumental(id).catch(() => {});
     if (current.file_name) {
       await fs.unlink(path.join(AUDIO_DIR, path.basename(current.file_name))).catch(() => {});
     }
@@ -403,6 +422,7 @@ export async function deleteTrack(id) {
     if (removed.coverFile) {
       await fs.unlink(path.join(COVERS_DIR, path.basename(removed.coverFile))).catch(() => {});
     }
+    await deleteTrackInstrumental(id).catch(() => {});
     return true;
   });
 }

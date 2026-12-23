@@ -82,8 +82,21 @@ export class BackgroundAudioEngine extends EventTarget {
     this.#bindVisibilitySync();
   }
 
+  get activeUsesStudioInstrumental() {
+    return Boolean(
+      this.karaokeEnabled &&
+      this.currentTrack?.hasInstrumental &&
+      this.currentTrack?.instrumentalUrl &&
+      !this.#isDeviceOffline()
+    );
+  }
+
+  get activeUsesWorklet() {
+    return this.karaokeEnabled && !this.activeUsesStudioInstrumental;
+  }
+
   get audio() {
-    return this.karaokeEnabled ? this.karaokeAudio : this.mainAudio;
+    return this.activeUsesWorklet ? this.karaokeAudio : this.mainAudio;
   }
 
   get currentTrack() {
@@ -169,23 +182,28 @@ export class BackgroundAudioEngine extends EventTarget {
       this.consecutiveErrorCount = 0;
     }
 
+    const prevEl = this.audio;
     this.currentIndex = index;
     this._lastKnownTime = Math.max(0, Number(startTime) || 0);
     const track = this.queue[index];
 
-    // Only pause the inactive audio element — keeping the active element unbroken on track
-    // transitions preserves mobile background audio focus and prevents OS suspension gaps.
-    const inactiveEl = this.karaokeEnabled ? this.mainAudio : this.karaokeAudio;
+    // Pause whichever element is no longer active so switching between Studio Instrumental
+    // (mainAudio) and STFT Pro (karaokeAudio) never leaves two tracks playing at once.
+    const activeEl = this.audio;
+    if (prevEl !== activeEl) {
+      prevEl.pause();
+    }
+    const inactiveEl = activeEl === this.mainAudio ? this.karaokeAudio : this.mainAudio;
     inactiveEl.pause();
 
     this.#configureAudioSession();
     this.#bindMediaSessionHandlers();
 
-    const activeEl = this.audio;
     const canUsePreloaded =
       this.preloadedNext &&
       this.preloadedNext.trackId === track.id &&
-      (!this.karaokeEnabled || Boolean(this.karaokeCtx));
+      !this.activeUsesStudioInstrumental &&
+      (!this.activeUsesWorklet || Boolean(this.karaokeCtx));
 
     if (canUsePreloaded) {
       // FAST ZERO-GAP SYNCHRONOUS PATH: zero `await` between track end and `activeEl.play()`!
@@ -196,11 +214,11 @@ export class BackgroundAudioEngine extends EventTarget {
       const prevBlobUrl = this.currentAudioBlobUrl;
       this.currentAudioBlobUrl = staged.isBlobUrl ? staged.audioUrl : null;
 
-      const finalSrc = this.karaokeEnabled
+      const finalSrc = this.activeUsesWorklet
         ? this.#buildKaraokeSrc(staged.audioUrl)
         : staged.audioUrl;
 
-      if (this.karaokeEnabled) {
+      if (this.activeUsesWorklet) {
         this.karaokeWorkletNode?.port?.postMessage({ type: 'reset' });
         this.#resumeKaraokeContextNonBlocking();
       }
@@ -254,7 +272,7 @@ export class BackgroundAudioEngine extends EventTarget {
       return;
     }
 
-    if (this.karaokeEnabled) {
+    if (this.activeUsesWorklet) {
       try {
         await this.#ensureKaraokeGraph();
         this.karaokeWorkletNode?.port?.postMessage({ type: 'reset' });
@@ -275,9 +293,11 @@ export class BackgroundAudioEngine extends EventTarget {
     const targetEl = this.audio;
     targetEl.muted = false;
     targetEl.volume = 1;
-    targetEl.src = this.karaokeEnabled
-      ? this.#buildKaraokeSrc(resolved.audioUrl)
-      : resolved.audioUrl;
+    targetEl.src = this.activeUsesStudioInstrumental
+      ? track.instrumentalUrl
+      : this.activeUsesWorklet
+        ? this.#buildKaraokeSrc(resolved.audioUrl)
+        : resolved.audioUrl;
     targetEl.playbackRate = this.playbackRate;
     if (startTime > 0) {
       this.#seekWhenReady(targetEl, startTime);
@@ -322,7 +342,7 @@ export class BackgroundAudioEngine extends EventTarget {
     this.#bindMediaSessionHandlers();
     this.#refreshCurrentMediaMetadata();
 
-    if (this.karaokeEnabled) {
+    if (this.activeUsesWorklet) {
       if (!this.karaokeCtx) {
         this.#ensureKaraokeGraph().catch(() => {});
       } else {
@@ -407,27 +427,39 @@ export class BackgroundAudioEngine extends EventTarget {
     const nextEnabled = !this.karaokeEnabled;
     const pos = Number.isFinite(fromEl.currentTime) ? fromEl.currentTime : 0;
     const wasPlaying = !fromEl.paused && !fromEl.ended;
-    const currentSrc = fromEl.src;
-
-    // Unlock AudioContext + MediaElementAudioSource synchronously inside the tap gesture
-    // so iOS Safari never drops audio or rejects play() after an async await.
-    if (nextEnabled) {
-      this.#initKaraokeContextSync();
-    }
+    const track = this.currentTrack;
+    const originalSrc =
+      this.currentAudioBlobUrl ||
+      track?.audioUrl ||
+      (track ? `/api/stream/${encodeURIComponent(track.id)}` : this.#stripKaraokeParam(fromEl.src));
 
     this._isSwitchingTrack = true;
     fromEl.pause();
     this.karaokeEnabled = nextEnabled;
+
+    const usesStudio = this.activeUsesStudioInstrumental;
+    const usesWorklet = this.activeUsesWorklet;
+
+    // Unlock AudioContext + MediaElementAudioSource synchronously inside the tap gesture
+    // when STFT Worklet mode is needed, so iOS Safari never drops audio after an await.
+    if (usesWorklet) {
+      this.#initKaraokeContextSync();
+    }
+
     const toEl = this.audio;
     let playPromise = null;
 
-    if (currentSrc) {
-      const targetSrc = nextEnabled ? this.#buildKaraokeSrc(currentSrc) : this.#stripKaraokeParam(currentSrc);
-      const srcChanged = toEl.src !== targetSrc;
+    if (originalSrc) {
+      const targetSrc = nextEnabled
+        ? usesStudio
+          ? track.instrumentalUrl
+          : this.#buildKaraokeSrc(originalSrc)
+        : originalSrc;
+      const srcChanged = toEl.src !== new URL(targetSrc, window.location.origin).href;
       if (srcChanged) {
         toEl.src = targetSrc;
       }
-      if (nextEnabled) {
+      if (usesWorklet) {
         this.karaokeWorkletNode?.port?.postMessage({ type: 'reset' });
         this.#resumeKaraokeContextNonBlocking();
       }
@@ -444,7 +476,7 @@ export class BackgroundAudioEngine extends EventTarget {
       }
     }
 
-    if (nextEnabled) {
+    if (usesWorklet) {
       try {
         await this.#ensureKaraokeGraph();
       } catch (err) {
@@ -723,7 +755,7 @@ export class BackgroundAudioEngine extends EventTarget {
     const activeEl = this.audio;
     activeEl.muted = false;
     activeEl.volume = 1;
-    if (this.karaokeEnabled) {
+    if (this.activeUsesWorklet) {
       this.#resumeKaraokeContextNonBlocking();
     }
     if (activeEl.paused && !activeEl.ended) {
@@ -812,7 +844,7 @@ export class BackgroundAudioEngine extends EventTarget {
           if (this.interruptedBySystem && !this.userPaused && this.currentTrack) {
             this.#attemptInterruptionRecovery('audiosession');
             this.#scheduleInterruptionRetry('audiosession-delayed', 260);
-          } else if (this.karaokeEnabled && !this.audio.paused) {
+          } else if (this.activeUsesWorklet && !this.audio.paused) {
             this.#resumeKaraokeContextNonBlocking();
           }
         }
@@ -1051,9 +1083,11 @@ export class BackgroundAudioEngine extends EventTarget {
       const activeEl = this.audio;
       activeEl.muted = false;
       activeEl.volume = 1;
-      activeEl.src = this.karaokeEnabled
-        ? this.#buildKaraokeSrc(resolved.audioUrl)
-        : resolved.audioUrl;
+      activeEl.src = this.activeUsesStudioInstrumental
+        ? track.instrumentalUrl
+        : this.activeUsesWorklet
+          ? this.#buildKaraokeSrc(resolved.audioUrl)
+          : resolved.audioUrl;
       activeEl.playbackRate = this.playbackRate;
 
       const resumeAt = Math.max(0, Number(savedTime) || 0);
@@ -1067,7 +1101,7 @@ export class BackgroundAudioEngine extends EventTarget {
       this.#configureAudioSession();
       this.#bindMediaSessionHandlers();
       this.#updateMediaMetadata(track, resolved.artworkUrl);
-      if (this.karaokeEnabled) {
+      if (this.activeUsesWorklet) {
         this.#resumeKaraokeContextNonBlocking();
       }
 
@@ -1334,7 +1368,7 @@ export class BackgroundAudioEngine extends EventTarget {
             this.interruptedAt = Date.now();
           }
         } else if (st === 'suspended') {
-          if (this.karaokeEnabled && !this.audio.paused && !this.userPaused) {
+          if (this.activeUsesWorklet && !this.audio.paused && !this.userPaused) {
             this.#resumeKaraokeContextNonBlocking();
           }
         } else if (st === 'running') {
@@ -1361,19 +1395,28 @@ export class BackgroundAudioEngine extends EventTarget {
       this.karaokePresenceNode = presencePolish;
 
       const compressor = this.karaokeCtx.createDynamicsCompressor();
-      compressor.threshold.value = -18;
-      compressor.knee.value = 14;
-      compressor.ratio.value = 2.8;
-      compressor.attack.value = 0.005;
-      compressor.release.value = 0.16;
+      compressor.threshold.value = -20;
+      compressor.knee.value = 16;
+      compressor.ratio.value = 2.2;
+      compressor.attack.value = 0.008;
+      compressor.release.value = 0.18;
 
       const masterGain = this.karaokeCtx.createGain();
-      masterGain.gain.value = 1.32;
+      masterGain.gain.value = 1.16;
+
+      // Brickwall safety limiter AFTER masterGain prevents 0 dB clipping/flat-topping
+      const safetyLimiter = this.karaokeCtx.createDynamicsCompressor();
+      safetyLimiter.threshold.value = -1.5;
+      safetyLimiter.knee.value = 0;
+      safetyLimiter.ratio.value = 20;
+      safetyLimiter.attack.value = 0.001;
+      safetyLimiter.release.value = 0.08;
 
       bassShelf.connect(presencePolish);
       presencePolish.connect(compressor);
       compressor.connect(masterGain);
-      masterGain.connect(this.karaokeCtx.destination);
+      masterGain.connect(safetyLimiter);
+      safetyLimiter.connect(this.karaokeCtx.destination);
 
       // Bridge directly until the async AudioWorklet module finishes loading
       this.karaokeSource.connect(bassShelf);
@@ -1402,7 +1445,7 @@ export class BackgroundAudioEngine extends EventTarget {
 
         if (this.karaokeCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
           try {
-            await this.karaokeCtx.audioWorklet.addModule('/js/karaokeWorklet.js?v=2');
+            await this.karaokeCtx.audioWorklet.addModule('/js/karaokeWorklet.js?v=3');
             const workletNode = new AudioWorkletNode(this.karaokeCtx, 'karaoke-spectral-processor', {
               numberOfInputs: 1,
               numberOfOutputs: 1,
@@ -1520,7 +1563,7 @@ export class BackgroundAudioEngine extends EventTarget {
       this.#disarmOneTimeGestureResume();
       el.muted = false;
       el.volume = 1;
-      if (this.karaokeEnabled) {
+      if (this.activeUsesWorklet) {
         this.#resumeKaraokeContextNonBlocking();
       }
       this.#setMediaPlaybackState('playing');
@@ -1535,7 +1578,7 @@ export class BackgroundAudioEngine extends EventTarget {
       this.interruptedBySystem = false;
       el.muted = false;
       el.volume = 1;
-      if (this.karaokeEnabled) {
+      if (this.activeUsesWorklet) {
         this.#resumeKaraokeContextNonBlocking();
       }
       this.#setMediaPlaybackState('playing');
@@ -1681,7 +1724,7 @@ export class BackgroundAudioEngine extends EventTarget {
       if (!this.audio.paused && !this.audio.ended) {
         this.audio.muted = false;
         this.audio.volume = 1;
-        if (this.karaokeEnabled) {
+        if (this.activeUsesWorklet) {
           this.#resumeKaraokeContextNonBlocking();
         }
         this.#schedulePlaybackProgressCheck(this.audio.currentTime);

@@ -1808,3 +1808,64 @@ test('Cloud converter detection respects VERCEL + Linux runtime and falls back c
     else process.env.SORASOUND_DISABLE_CLOUD_CONVERTER = prevDisable;
   }
 });
+
+test('Studio Instrumental API supports upload, track metadata flags, streaming, and removal', async (t) => {
+  const { resetInstrumentalCache } = await import('../server/instrumentalStore.js');
+  resetInstrumentalCache();
+
+  const app = await createApp();
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  let createdTrackId = null;
+
+  t.after(async () => {
+    if (createdTrackId) {
+      await fetch(`${baseUrl}/api/tracks/${encodeURIComponent(createdTrackId)}`, {
+        method: 'DELETE',
+      }).catch(() => {});
+    }
+    server.close();
+  });
+
+  // 1) Upload main track
+  const origBytes = Buffer.from('ID3-ORIGINAL-TRACK-DATA');
+  const trackFd = new FormData();
+  trackFd.append('files', new Blob([origBytes], { type: 'audio/mpeg' }), 'karaoke-test-song.mp3');
+  const upTrackRes = await fetch(`${baseUrl}/api/tracks/upload`, { method: 'POST', body: trackFd });
+  assert.equal(upTrackRes.status, 201);
+  const upTrackJson = await upTrackRes.json();
+  createdTrackId = upTrackJson.tracks[0].id;
+  assert.equal(upTrackJson.tracks[0].hasInstrumental, false);
+  assert.equal(upTrackJson.tracks[0].instrumentalUrl, null);
+
+  // 2) Upload Studio Instrumental for that track
+  const instBytes = Buffer.from('ID3-PURE-STUDIO-INSTRUMENTAL-100');
+  const instFd = new FormData();
+  instFd.append('file', new Blob([instBytes], { type: 'audio/mpeg' }), 'song-inst.mp3');
+  const upInstRes = await fetch(
+    `${baseUrl}/api/tracks/${encodeURIComponent(createdTrackId)}/instrumental`,
+    { method: 'POST', body: instFd }
+  );
+  assert.equal(upInstRes.status, 200);
+  const upInstJson = await upInstRes.json();
+  assert.equal(upInstJson.track.hasInstrumental, true);
+  assert.ok(upInstJson.track.instrumentalUrl.includes('?instrumental=1'));
+
+  // 3) Stream instrumental audio and verify exact bytes
+  const streamRes = await fetch(`${baseUrl}${upInstJson.track.instrumentalUrl}`);
+  assert.equal(streamRes.status, 200);
+  const streamedBuf = Buffer.from(await streamRes.arrayBuffer());
+  assert.deepEqual(streamedBuf, instBytes);
+
+  // 4) Delete instrumental audio and verify cleanup
+  const delInstRes = await fetch(
+    `${baseUrl}/api/tracks/${encodeURIComponent(createdTrackId)}/instrumental`,
+    { method: 'DELETE' }
+  );
+  assert.equal(delInstRes.status, 200);
+  const delInstJson = await delInstRes.json();
+  assert.equal(delInstJson.track.hasInstrumental, false);
+  assert.equal(delInstJson.track.instrumentalUrl, null);
+});

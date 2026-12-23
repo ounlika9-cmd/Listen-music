@@ -1,18 +1,19 @@
 /**
- * SoraSound Pro Studio STFT Spectral Karaoke AudioWorkletProcessor (v2)
+ * SoraSound Pro Studio STFT Spectral Karaoke AudioWorkletProcessor (v3)
  *
  * Real-time 2048-point 75%-overlap Short-Time Fourier Transform (STFT) vocal suppressor:
  *  1. Coherence-gated L/R Center Balance tracking (locks onto lead vocal without
  *     being skewed by panned stereo guitars/keys)
  *  2. 5-bin spectral smoothing + temporal attack/release smoothing on center-dominance
- *     mask (eliminates watery "musical noise" artifacts)
+ *     mask + separate 9-bin slow-smoothed side recovery mask (eliminates metallic shimmer
+ *     on strings/synths and watery "musical noise")
  *  3. Multi-band vocal envelope:
  *       - < 125 Hz: 100% preserved punchy kick & sub-bass (zero phase-hole)
  *       - 125–210 Hz: smooth transition (tames male chest resonance, protects kick)
  *       - 210–4,800 Hz: deep vocal fundamental & formant suppression
  *       - 4,800–8,500 Hz: catches sibilance while preserving > 8.5 kHz air & cymbals
- *  4. Gentle stereo vocal reverb taming only on strongly vocal-dominated bins
- *  5. Balanced Side-Channel Loudness Recovery (prevents volume drop without hiss)
+ *  4. Vocal-activity-aware stereo reverb taming in 350–3,400 Hz (reduces ghostly echo)
+ *  5. Balanced Side-Channel Loudness Recovery (prevents volume drop without clipping/hiss)
  *  6. True Stereo Reconstruction (L_out = M_out + S_out, R_out = M_out - S_out)
  */
 
@@ -163,20 +164,24 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
     this.vRawArr = new Float32Array(HALF_N + 1);
 
     this.vocalMaskSmooth = new Float32Array(HALF_N + 1);
+    this.sideMaskSmooth = new Float32Array(HALF_N + 1);
     this.vocalWeight = new Float32Array(HALF_N + 1);
     this.sideBoostWeight = new Float32Array(HALF_N + 1);
     this.reverbBand = new Uint8Array(HALF_N + 1);
 
     this.balRatio = 1.0;
-    this.sideMakeup = 1.5;
+    this.sideMakeup = 1.35;
+    this.vocalHold = 0;
 
     this.#initFrequencyTables();
 
     this.port.onmessage = (event) => {
       if (event?.data?.type === 'reset') {
         this.balRatio = 1.0;
-        this.sideMakeup = 1.5;
+        this.sideMakeup = 1.35;
+        this.vocalHold = 0;
         this.vocalMaskSmooth.fill(0);
+        this.sideMaskSmooth.fill(0);
         this.inL.fill(0);
         this.inR.fill(0);
         this.olaL.fill(0);
@@ -194,11 +199,6 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
     for (let k = 0; k <= HALF_N; k += 1) {
       const f = k * binHz;
 
-      // Vocal suppression envelope:
-      // - <125 Hz: 0 (100% kick & sub-bass preserved)
-      // - 125-210 Hz: smooth ramp to 0.92 (male lower chest resonance)
-      // - 210-4800 Hz: 1.0 (lead vocal fundamental + formants)
-      // - 4800-8500 Hz: smooth ramp down to 0.28 (catches sibilants, keeps cymbals/air)
       let w = 0;
       if (f < 125) {
         w = 0;
@@ -213,7 +213,6 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
       }
       this.vocalWeight[k] = w;
 
-      // Side-channel instrumental loudness recovery applies smoothly above 135 Hz
       let sw = 0;
       if (f < 135) {
         sw = 0;
@@ -226,13 +225,11 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
       }
       this.sideBoostWeight[k] = sw;
 
-      // Stereo vocal reverb core band: 300 Hz - 4,500 Hz
-      this.reverbBand[k] = f >= 300 && f <= 4500 ? 1 : 0;
+      this.reverbBand[k] = f >= 350 && f <= 3400 ? 1 : 0;
     }
   }
 
   #processStftFrame(vocalCut, deepCut, stereoWidth) {
-    // Pack real Left + Right into one complex FFT: z[n] = L[n] + j*R[n]
     for (let i = 0; i < FFT_SIZE; i += 1) {
       const w = SINE_WIN[i];
       this.re[i] = this.inL[i] * w;
@@ -245,9 +242,7 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
     const kLow = Math.max(1, Math.floor(220 / binHz));
     const kHigh = Math.min(HALF_N, Math.ceil(3800 / binHz));
 
-    // 1) Coherence-gated L/R center balance tracking:
-    // Only bins where L and R are strongly in-phase (coh > 0.85) steer balRatio,
-    // so panned stereo guitars/synths never pull balRatio off the lead vocal.
+    // 1) Coherence-gated L/R center balance tracking
     let cohL = 0;
     let cohR = 0;
 
@@ -285,6 +280,8 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
     // 2) Compute Mid/Side spectra & raw center-dominance per bin
     let pMid = 0;
     let pSide = 0;
+    let centerBandEnergy = 0;
+    let totalBandEnergy = 0;
 
     for (let k = 0; k <= HALF_N; k += 1) {
       const nk = k === 0 ? 0 : FFT_SIZE - k;
@@ -308,34 +305,49 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
       this.srArr[k] = sr;
       this.siArr[k] = si;
 
-      if (k >= kLow && k <= kHigh) {
-        pMid += mr * mr + mi * mi;
-        pSide += sr * sr + si * si;
-      }
-
       const magL2 = lr * lr + li * li;
       const magR2 = rr * rr + ri * ri;
       const denom = magL2 + magR2 + 1e-12;
       const dotLR = lr * rr + li * ri;
-      this.vRawArr[k] = dotLR > 0 ? Math.min(1, (2 * dotLR) / denom) : 0;
+      const vRaw = dotLR > 0 ? Math.min(1, (2 * dotLR) / denom) : 0;
+      this.vRawArr[k] = vRaw;
+
+      if (k >= kLow && k <= kHigh) {
+        const m2 = mr * mr + mi * mi;
+        const s2 = sr * sr + si * si;
+        pMid += m2;
+        pSide += s2;
+        totalBandEnergy += m2 + s2;
+        if (vRaw > 0.65) {
+          centerBandEnergy += m2;
+        }
+      }
     }
 
+    // Track vocal activity with ~150ms hangover so reverb tails in 350-3400 Hz are gently tamed
+    const instVocalPresence = totalBandEnergy > 1e-4 ? Math.min(1, (centerBandEnergy / totalBandEnergy) * 2.1) : 0;
+    this.vocalHold =
+      instVocalPresence > this.vocalHold
+        ? 0.45 * instVocalPresence + 0.55 * this.vocalHold
+        : 0.08 * instVocalPresence + 0.92 * this.vocalHold;
+
     if (pMid > 1e-4) {
-      // Smoothly recover instrumental side loudness without over-amplifying MP3 hiss
+      // Gentle instrumental side loudness recovery (capped at 1.75x to prevent metallic shimmer & hiss)
       const rmsRatio = Math.sqrt((pMid + 1e-9) / (pSide + 1e-9));
-      const targetMakeup = Math.max(1.05, Math.min(2.15, 0.8 + 0.32 * rmsRatio));
-      this.sideMakeup = 0.985 * this.sideMakeup + 0.015 * targetMakeup;
+      const targetMakeup = Math.max(1.04, Math.min(1.75, 0.78 + 0.25 * rmsRatio));
+      this.sideMakeup = 0.988 * this.sideMakeup + 0.012 * targetMakeup;
     }
 
     const isDeep = deepCut >= 0.5;
-    const gamma = isDeep ? 1.05 : 1.45;
-    const cutBoost = isDeep ? 1.08 : 0.98;
-    const midFloor = isDeep ? 0.005 : 0.018 + (1 - vocalCut) * 0.24;
-    const reverbCutAmt = isDeep ? 0.28 : 0.12;
+    const gamma = isDeep ? 1.08 : 1.45;
+    const cutBoost = isDeep ? 1.06 : 0.98;
+    const midFloor = isDeep ? 0.012 : 0.024 + (1 - vocalCut) * 0.24;
+    const reverbCutAmt = (isDeep ? 0.34 : 0.14) * this.vocalHold;
     const targetSideGain =
-      (1 + vocalCut * (this.sideMakeup - 1)) * (1 + vocalCut * (stereoWidth - 1) * 0.42);
+      (1 + vocalCut * (this.sideMakeup - 1)) * (1 + vocalCut * (stereoWidth - 1) * 0.36);
 
-    // 3) 5-bin spectral smoothing + temporal smoothing -> eliminates watery "musical noise"
+    // 3) Smooth Mid vocal mask (5-bin) & ultra-smooth Side mask (9-bin, slow temporal smoothing)
+    // Keeping gS smooth across frequency & time prevents flanging/metallic shimmer on strings & synths.
     for (let k = 0; k <= HALF_N; k += 1) {
       const k0 = k >= 2 ? k - 2 : 0;
       const k1 = k >= 1 ? k - 1 : 0;
@@ -349,12 +361,21 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
         0.2 * this.vRawArr[k3] +
         0.12 * this.vRawArr[k4];
 
-      // Preserve unity bypass when vocalCut === 0
-      const vCombined = 0.55 * this.vRawArr[k] + 0.45 * vSpec;
-
+      const vCombined = 0.52 * this.vRawArr[k] + 0.48 * vSpec;
       const prev = this.vocalMaskSmooth[k];
-      const vSmooth = vCombined > prev ? 0.52 * vCombined + 0.48 * prev : 0.2 * vCombined + 0.8 * prev;
+      const vSmooth = vCombined > prev ? 0.5 * vCombined + 0.5 * prev : 0.18 * vCombined + 0.82 * prev;
       this.vocalMaskSmooth[k] = vSmooth;
+
+      // 9-bin average for ultra-smooth side gain envelope
+      let sSum = 0;
+      for (let d = -4; d <= 4; d += 1) {
+        const idx = Math.max(0, Math.min(HALF_N, k + d));
+        sSum += this.vRawArr[idx];
+      }
+      const sTarget = sSum / 9;
+      const sPrev = this.sideMaskSmooth[k];
+      const sSmooth = 0.14 * sTarget + 0.86 * sPrev;
+      this.sideMaskSmooth[k] = sSmooth;
 
       const wf = this.vocalWeight[k];
       const sw = this.sideBoostWeight[k];
@@ -365,13 +386,10 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
         gM = Math.max(midFloor, 1 - atten);
       }
 
-      // Only apply side loudness makeup where center masking is active (vSmooth > 0),
-      // leaving hard-panned stereo instruments 100% pure with zero opposite-ear bleed.
-      const sideRecoveryMix = Math.min(1, vSmooth * 2.0);
+      const sideRecoveryMix = Math.min(1, sSmooth * 2.0);
       let gS = 1 + sw * sideRecoveryMix * (targetSideGain - 1);
-      if (this.reverbBand[k] && vocalCut > 0 && vSmooth > 0.62) {
-        // Gently tame ghostly stereo vocal reverb only on strongly vocal-dominated bins
-        const revFactor = (vSmooth - 0.62) / 0.38;
+      if (this.reverbBand[k] && vocalCut > 0 && reverbCutAmt > 0.01 && sSmooth > 0.35) {
+        const revFactor = (sSmooth - 0.35) / 0.65;
         gS *= 1 - reverbCutAmt * vocalCut * revFactor;
       }
 
@@ -385,7 +403,6 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
       const outRr = outMr - outSr;
       const outRi = outMi - outSi;
 
-      // Repack Z_out[k] = L_out[k] + j * R_out[k] and conjugate mirror
       this.outRe[k] = outLr - outRi;
       this.outIm[k] = outLi + outRr;
       if (k > 0 && k < HALF_N) {
@@ -397,14 +414,12 @@ class KaraokeSpectralProcessor extends AudioWorkletProcessor {
 
     fftInPlace(this.outRe, this.outIm, true);
 
-    // 4) Overlap-add synthesis (Sine^2 sum over 4 hops = 2.0 exactly -> scale by 0.5 for unity gain)
     for (let i = 0; i < FFT_SIZE; i += 1) {
       const w = SINE_WIN[i] * 0.5;
       this.olaL[i] += this.outRe[i] * w;
       this.olaR[i] += this.outIm[i] * w;
     }
 
-    // Emit next HOP_SIZE ready samples and shift overlap buffer
     for (let i = 0; i < HOP_SIZE; i += 1) {
       this.readyL[i] = this.olaL[i];
       this.readyR[i] = this.olaR[i];

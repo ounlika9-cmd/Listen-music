@@ -2310,6 +2310,25 @@ input {
   letter-spacing: 0.02em;
 }
 
+.karaoke-engine-badge.studio {
+  background: rgba(var(--accent-rgb), 0.22);
+  border-color: rgba(var(--accent-rgb), 0.55);
+  color: var(--accent-soft);
+}
+
+.karaoke-panel.is-studio .karaoke-modes,
+.karaoke-panel.is-studio .karaoke-slider-row,
+.karaoke-panel.is-studio #karaoke-bass-btn {
+  display: none;
+}
+
+.karaoke-studio-note {
+  margin: 0;
+  font-size: 0.8rem;
+  color: var(--emerald-soft);
+  line-height: 1.4;
+}
+
 .karaoke-modes {
   display: flex;
   align-items: center;

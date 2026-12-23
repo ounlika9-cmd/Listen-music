@@ -174,6 +174,7 @@ const els = {
   karaokeCutLabel: document.getElementById('karaoke-cut-label'),
   karaokeCutSlider: document.getElementById('karaoke-cut-slider'),
   karaokeCutValue: document.getElementById('karaoke-cut-value'),
+  karaokeStudioNote: document.getElementById('karaoke-studio-note'),
   lyricsToggleBtn: document.getElementById('lyrics-toggle-btn'),
   lyricsPanel: document.getElementById('lyrics-panel'),
   lyricsPanelTitle: document.getElementById('lyrics-panel-title'),
@@ -733,6 +734,7 @@ function applyLanguage() {
   if (els.karaokeModeGuide) els.karaokeModeGuide.textContent = t('karaokeModeGuide');
   if (els.karaokeBassBtn) els.karaokeBassBtn.textContent = t('karaokeBassBtn');
   if (els.karaokeCutLabel) els.karaokeCutLabel.textContent = t('karaokeCutLabel');
+  if (els.karaokeStudioNote) els.karaokeStudioNote.textContent = t('karaokeStudioNote');
   updateLyricsVisibilityUI();
   els.lyricsPanelTitle.textContent = t('lyricsTitle');
   els.lyricsFetchBtn.textContent = t('lyricsFetchBtn');
@@ -2951,10 +2953,17 @@ function updateTransportSettingsUI() {
   }
   els.karaokeBtn?.classList.toggle('active', player.karaokeEnabled);
   els.karaokePanel?.classList.toggle('hidden', !player.karaokeEnabled);
+  const isStudioKaraoke = player.activeUsesStudioInstrumental;
+  els.karaokePanel?.classList.toggle('is-studio', isStudioKaraoke);
   if (els.karaokeEngineBadge) {
-    els.karaokeEngineBadge.textContent =
-      player.karaokeEngineType === 'fallback' ? '3-Band DSP' : 'STFT Pro';
+    els.karaokeEngineBadge.textContent = isStudioKaraoke
+      ? t('karaokeStudioBadge')
+      : player.karaokeEngineType === 'fallback'
+        ? '3-Band DSP'
+        : 'STFT Pro';
+    els.karaokeEngineBadge.classList.toggle('studio', isStudioKaraoke);
   }
+  els.karaokeStudioNote?.classList.toggle('hidden', !isStudioKaraoke);
   for (const btn of els.karaokeModeBtns || []) {
     btn.classList.toggle('active', btn.dataset.karaokeMode === player.karaokeMode);
   }
