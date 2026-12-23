@@ -49,6 +49,14 @@ import {
 } from '../youtubeService.js';
 import { findLyricsForTrack } from '../lyricsService.js';
 import { getAnalyticsSummary, recordVisitorPing } from '../analyticsStore.js';
+import {
+  getPushPublicStatus,
+  notifyNewPlaylist,
+  notifyNewTracks,
+  removePushSubscription,
+  savePushSubscription,
+  sendPushToAll,
+} from '../pushService.js';
 
 const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.webm', '.opus']);
 
@@ -300,6 +308,12 @@ export function createApiRouter() {
       ? supabasePoolCount
       : null;
 
+    const pushStatus = await getPushPublicStatus().catch(() => ({
+      enabled: false,
+      publicKey: '',
+      subscriberCount: 0,
+    }));
+
     res.json({
       ok: true,
       port: PORT,
@@ -325,6 +339,10 @@ export function createApiRouter() {
             }
           : null,
       },
+      push: {
+        enabled: pushStatus.enabled,
+        subscriberCount: pushStatus.subscriberCount,
+      },
       ai: {
         lyricsEnabled: gemini.configured,
         provider: 'gemini',
@@ -334,6 +352,69 @@ export function createApiRouter() {
       lanUrls,
       qrDataUrl,
     });
+  });
+
+  router.get('/push/public-key', async (_req, res, next) => {
+    try {
+      const status = await getPushPublicStatus();
+      res.json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/push/subscribe', async (req, res, next) => {
+    try {
+      const subscription = req.body?.subscription || req.body;
+      const result = await savePushSubscription(subscription, {
+        userAgent: req.get('user-agent') || '',
+      });
+      res.status(201).json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/push/unsubscribe', async (req, res, next) => {
+    try {
+      const endpoint = req.body?.endpoint || '';
+      const result = await removePushSubscription(endpoint);
+      res.json(result);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/push/broadcast', requireWritePasscode, async (req, res, next) => {
+    try {
+      const title = String(req.body?.title || '').trim();
+      const body = String(req.body?.body || '').trim();
+      if (!title && !body) {
+        res.status(400).json({ error: 'Notification title or message is required.' });
+        return;
+      }
+      const playlistId = req.body?.playlistId ? String(req.body.playlistId).trim() : '';
+      const trackId = req.body?.trackId ? String(req.body.trackId).trim() : '';
+      const url =
+        String(req.body?.url || '').trim() ||
+        (trackId
+          ? `/?play=${encodeURIComponent(trackId)}`
+          : playlistId
+            ? `/?playlist=${encodeURIComponent(playlistId)}`
+            : '/');
+      const result = await sendPushToAll({
+        title: title || '🎵 ស្តាប់តន្ត្រី',
+        body: body || 'មានបទចម្រៀងថ្មី — ចុចដើម្បីស្ដាប់ឥឡូវ!',
+        image: req.body?.image || undefined,
+        url,
+        ...(trackId ? { trackId } : {}),
+        ...(playlistId ? { playlistId } : {}),
+        tag: req.body?.tag || `broadcast-${Date.now()}`,
+      });
+      res.json({ ok: true, ...result });
+    } catch (err) {
+      next(err);
+    }
   });
 
   const handleKeepalive = async (req, res, next) => {
@@ -419,6 +500,10 @@ export function createApiRouter() {
             createdAt: new Date().toISOString(),
           });
           addedTracks.push(track);
+        }
+
+        if (addedTracks.length > 0 && req.body?.notify !== 'false') {
+          await notifyNewTracks(addedTracks).catch(() => {});
         }
 
         res.status(201).json({ tracks: addedTracks });
@@ -858,6 +943,9 @@ export function createApiRouter() {
         return;
       }
       const playlist = await createPlaylist(name);
+      if (req.body?.notify !== false) {
+        await notifyNewPlaylist(playlist).catch(() => {});
+      }
       res.status(201).json({ playlist });
     } catch (err) {
       next(err);

@@ -217,10 +217,17 @@
 }
 
 :root[data-theme='christmas'] .top-header .theme-toggle,
-:root[data-theme='christmas'] .top-header .lang-toggle {
+:root[data-theme='christmas'] .top-header .lang-toggle,
+:root[data-theme='christmas'] .top-header .notify-toggle {
   background: rgba(255, 255, 255, 0.95);
   border-color: rgba(255, 255, 255, 0.8);
   color: #b91c1c;
+}
+
+:root[data-theme='christmas'] .top-header .notify-toggle.active {
+  background: #ffffff;
+  border-color: #86efac;
+  color: #15803d;
 }
 
 /* Classic Red & White Candy-Cane Ribbon on Header & Mini Player */
@@ -660,6 +667,46 @@ input {
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
+}
+
+.notify-toggle {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 32px;
+  border: 1px solid var(--border-strong);
+  background: var(--bg-card);
+  color: var(--text);
+  border-radius: 999px;
+  cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease, transform 120ms ease;
+}
+
+.notify-toggle:hover {
+  border-color: var(--accent);
+}
+
+.notify-toggle:active {
+  transform: scale(0.95);
+}
+
+.notify-toggle.active {
+  border-color: rgba(var(--emerald-rgb), 0.65);
+  background: rgba(var(--emerald-rgb), 0.16);
+  color: var(--emerald-soft);
+}
+
+.notify-dot {
+  position: absolute;
+  top: 4px;
+  right: 5px;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--emerald);
+  box-shadow: 0 0 6px var(--emerald);
 }
 
 .main-content {

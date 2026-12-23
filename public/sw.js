@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sorasound-shell-v58';
+const CACHE_NAME = 'sorasound-shell-v59';
 const APP_SHELL = [
   '/',
   '/index.html',
@@ -63,5 +63,72 @@ self.addEventListener('fetch', (event) => {
         }
         return Response.error();
       })
+  );
+});
+
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: '🎵 ស្តាប់តន្ត្រី',
+    body: 'មានបទចម្រៀងថ្មី — ចុចដើម្បីស្ដាប់ឥឡូវ!',
+    icon: '/icons/icon-192.png',
+    badge: '/icons/icon-192.png',
+    url: '/',
+    tag: 'sorasound-update',
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === 'object') {
+        payload = { ...payload, ...parsed };
+      }
+    } catch {
+      const text = event.data.text();
+      if (text) payload.body = text;
+    }
+  }
+
+  const options = {
+    body: payload.body,
+    icon: payload.icon || '/icons/icon-192.png',
+    badge: payload.badge || '/icons/icon-192.png',
+    ...(payload.image ? { image: payload.image } : {}),
+    tag: payload.tag || 'sorasound-update',
+    renotify: true,
+    silent: false,
+    vibrate: [200, 100, 200],
+    data: {
+      url: payload.url || '/',
+      trackId: payload.trackId || null,
+      playlistId: payload.playlistId || null,
+    },
+  };
+
+  event.waitUntil(self.registration.showNotification(payload.title, options));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  const data = event.notification.data || {};
+  const targetUrl = new URL(data.url || '/', self.location.origin).href;
+
+  event.waitUntil(
+    self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
+      for (const client of clientList) {
+        if (client.url.startsWith(self.location.origin) && 'focus' in client) {
+          client.postMessage({
+            type: 'SORASOUND_OPEN_TARGET',
+            url: targetUrl,
+            trackId: data.trackId || null,
+            playlistId: data.playlistId || null,
+          });
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(targetUrl);
+      }
+      return undefined;
+    })
   );
 });

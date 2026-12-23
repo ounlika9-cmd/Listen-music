@@ -101,6 +101,13 @@ const els = {
   adminUrlDisplay: document.getElementById('admin-url-display'),
   copyUserUrlBtn: document.getElementById('copy-user-url-btn'),
   copyAdminUrlBtn: document.getElementById('copy-admin-url-btn'),
+  pushCountBadge: document.getElementById('admin-push-count'),
+  pushForm: document.getElementById('admin-push-form'),
+  pushTitleInput: document.getElementById('push-title-input'),
+  pushBodyInput: document.getElementById('push-body-input'),
+  pushPlaylistSelect: document.getElementById('push-playlist-select'),
+  pushSubmitBtn: document.getElementById('admin-push-submit'),
+  pushStatus: document.getElementById('admin-push-status'),
   healthGrid: document.getElementById('admin-health-grid'),
   poolsList: document.getElementById('admin-pools-list'),
   qrCard: document.getElementById('admin-qr-card'),
@@ -585,6 +592,7 @@ function renderPlaylistSelectors() {
 
   fillOptionalSelect(els.convertPlaylistSelect);
   fillOptionalSelect(els.uploadPlaylistSelect);
+  fillOptionalSelect(els.pushPlaylistSelect);
 
   if (els.trackPlaylistFilter) {
     const prev = state.trackPlaylistFilter;
@@ -1000,6 +1008,35 @@ function renderPlaylists() {
           el('button', {
             type: 'button',
             className: 'admin-mini-btn',
+            textContent: '🔔',
+            title: km ? 'ផ្ញើ Notification ប្រកាសអាល់ប៊ុមនេះ' : 'Notify all users about this playlist',
+            onClick: async () => {
+              const confirmMsg = km
+                ? `ផ្ញើ Notification ប្រកាសអាល់ប៊ុម "${pl.name}" (${pl.trackIds.length} បទ) ទៅអ្នកប្រើទាំងអស់មែនទេ?`
+                : `Send push notification for "${pl.name}" (${pl.trackIds.length} tracks) to all subscribers?`;
+              if (!window.confirm(confirmMsg)) return;
+              try {
+                const res = await apiJson('/api/push/broadcast', {
+                  method: 'POST',
+                  body: JSON.stringify({
+                    title: `💿 អាល់ប៊ុម / តារាចម្រៀង៖ ${pl.name}`,
+                    body: `មានបទចម្រៀងថ្មី (${pl.trackIds.length} បទ) — ចុចដើម្បីស្ដាប់ឥឡូវ!`,
+                    playlistId: pl.id,
+                  }),
+                });
+                showToast(
+                  km
+                    ? `🔔 បានផ្ញើទៅ ${res.sent || 0}/${res.total || 0} ឧបករណ៍!`
+                    : `🔔 Sent to ${res.sent || 0}/${res.total || 0} devices!`
+                );
+              } catch (err) {
+                showToast(err.message);
+              }
+            },
+          }),
+          el('button', {
+            type: 'button',
+            className: 'admin-mini-btn',
             textContent: '✏️',
             onClick: async () => {
               const name = window.prompt(km ? 'ឈ្មោះ Playlist ថ្មី៖' : 'New playlist name:', pl.name);
@@ -1081,6 +1118,15 @@ function renderStatus() {
         ok: Boolean(h?.ai?.lyricsEnabled),
       },
       {
+        label: km ? '🔔 ដំណឹង Push' : '🔔 Push Notifications',
+        val: h?.push?.enabled
+          ? km
+            ? `ON ✓ (${h.push.subscriberCount || 0} ឧបករណ៍)`
+            : `ON ✓ (${h.push.subscriberCount || 0} devices)`
+          : 'OFF',
+        ok: Boolean(h?.push?.enabled),
+      },
+      {
         label: 'Admin PIN (APP_PASSCODE)',
         val: h?.passcodeRequired ? (km ? 'បានបើកការពារ 🔒' : 'Protected 🔒') : km ? 'មិនទាន់ដាក់ PIN' : 'Not set',
         ok: Boolean(h?.passcodeRequired),
@@ -1093,6 +1139,10 @@ function renderStatus() {
           el('span', { className: item.ok ? 'ok-text' : '', textContent: item.val }),
         ])
       );
+    }
+    if (els.pushCountBadge) {
+      const count = h?.push?.subscriberCount || 0;
+      els.pushCountBadge.textContent = km ? `${count} ឧបករណ៍` : `${count} devices`;
     }
   }
 
@@ -1316,6 +1366,34 @@ function bindEvents() {
 
   els.copyUserUrlBtn?.addEventListener('click', () => copyText(`${window.location.origin}/`));
   els.copyAdminUrlBtn?.addEventListener('click', () => copyText(`${window.location.origin}/admin`));
+  els.pushForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const title = els.pushTitleInput?.value.trim() || '';
+    const body = els.pushBodyInput?.value.trim() || '';
+    const playlistId = els.pushPlaylistSelect?.value || '';
+    if (!title && !body) return;
+    if (els.pushSubmitBtn) els.pushSubmitBtn.disabled = true;
+    try {
+      const res = await apiJson('/api/push/broadcast', {
+        method: 'POST',
+        body: JSON.stringify({ title, body, ...(playlistId ? { playlistId } : {}) }),
+      });
+      const km = i18n.lang === 'km';
+      const msg = km
+        ? `✓ បានផ្ញើជោគជ័យទៅ ${res.sent || 0}/${res.total || 0} ឧបករណ៍`
+        : `✓ Delivered to ${res.sent || 0}/${res.total || 0} devices`;
+      if (els.pushStatus) els.pushStatus.textContent = msg;
+      showToast(msg);
+      if (els.pushTitleInput) els.pushTitleInput.value = '';
+      if (els.pushBodyInput) els.pushBodyInput.value = '';
+      refreshHealth();
+    } catch (err) {
+      if (els.pushStatus) els.pushStatus.textContent = err.message;
+      showToast(err.message);
+    } finally {
+      if (els.pushSubmitBtn) els.pushSubmitBtn.disabled = false;
+    }
+  });
   els.analyticsRefreshBtn?.addEventListener('click', async () => {
     await refreshAnalytics();
     showToast('✓');

@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { EventEmitter } from 'node:events';
 import { addTrack, updateTrack } from './libraryStore.js';
 import { findLyricsForTrack } from './lyricsService.js';
+import { notifyNewTracks } from './pushService.js';
 import { convertYouTubeToMp3 } from './youtubeService.js';
 
 class ConversionJobManager {
@@ -58,7 +59,8 @@ class ConversionJobManager {
         job.track = saved;
         this.#emitUpdate(job);
 
-        // Fetch lyrics asynchronously after completion so conversion finishes immediately
+        // Notify subscribed listener devices & enrich lyrics in background
+        notifyNewTracks([saved]).catch(() => {});
         this.#attachLyricsInBackground(saved);
       } catch (err) {
         job.status = 'failed';

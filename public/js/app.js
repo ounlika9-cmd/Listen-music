@@ -87,10 +87,14 @@ const state = {
   pendingArtistRestoreEra: null,
   health: null,
   deferredInstallPrompt: null,
+  pushSubscribed: false,
+  swRegistration: null,
   isSeeking: false,
 };
 
 const els = {
+  notifyToggleBtn: document.getElementById('notify-toggle-btn'),
+  notifyDot: document.getElementById('notify-dot'),
   themeToggle: document.getElementById('theme-toggle'),
   themeBtnText: document.getElementById('theme-btn-text'),
   langToggle: document.getElementById('lang-toggle'),
@@ -699,6 +703,7 @@ function applyLanguage() {
   if (els.themeToggle) {
     els.themeToggle.title = t('themeModalTitle');
   }
+  updateNotifyButtonUI();
   els.langToggle.textContent = i18n.lang === 'km' ? 'KM / EN' : 'EN / KM';
   els.appTitle.textContent = t('appTitle');
   els.appSubtitle.textContent = t('appSubtitle');
@@ -2947,6 +2952,9 @@ function bindEvents() {
   if (els.themeToggle) {
     els.themeToggle.addEventListener('click', openThemePickerModal);
   }
+  if (els.notifyToggleBtn) {
+    els.notifyToggleBtn.addEventListener('click', togglePushNotifications);
+  }
 
   els.langToggle.addEventListener('click', () => {
     i18n.setLang(i18n.lang === 'km' ? 'en' : 'km');
@@ -3207,11 +3215,236 @@ function startAnalyticsHeartbeat() {
   }, 120000);
 }
 
+function urlBase64ToUint8Array(base64String) {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const raw = window.atob(base64);
+  const out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i += 1) {
+    out[i] = raw.charCodeAt(i);
+  }
+  return out;
+}
+
+function playNotificationChime() {
+  try {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    if (!AudioCtx) return;
+    const ctx = new AudioCtx();
+    const now = ctx.currentTime;
+    const notes = [880, 1174.66];
+    notes.forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(freq, now + i * 0.09);
+      gain.gain.setValueAtTime(0.001, now + i * 0.09);
+      gain.gain.exponentialRampToValueAtTime(0.14, now + i * 0.09 + 0.02);
+      gain.gain.exponentialRampToValueAtTime(0.0001, now + i * 0.09 + 0.24);
+      osc.connect(gain);
+      gain.connect(ctx.destination);
+      osc.start(now + i * 0.09);
+      osc.stop(now + i * 0.09 + 0.26);
+    });
+    setTimeout(() => ctx.close().catch(() => {}), 500);
+  } catch {
+    // Ignore audio context errors
+  }
+}
+
+function updateNotifyButtonUI() {
+  if (!els.notifyToggleBtn) return;
+  els.notifyToggleBtn.classList.toggle('active', Boolean(state.pushSubscribed));
+  els.notifyToggleBtn.setAttribute('aria-pressed', String(Boolean(state.pushSubscribed)));
+  els.notifyToggleBtn.title = state.pushSubscribed
+    ? t('notifyDisableTitle')
+    : t('notifyEnableTitle');
+  els.notifyDot?.classList.toggle('hidden', !state.pushSubscribed);
+}
+
+function isIosNonStandalone() {
+  const ua = navigator.userAgent || '';
+  const isIos =
+    /iPad|iPhone|iPod/.test(ua) ||
+    (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  const isStandalone =
+    window.matchMedia?.('(display-mode: standalone)')?.matches || window.navigator.standalone === true;
+  return isIos && !isStandalone;
+}
+
+async function getSwRegistration() {
+  if (!('serviceWorker' in navigator)) return null;
+  if (state.swRegistration) return state.swRegistration;
+  try {
+    const reg = await navigator.serviceWorker.register('/sw.js');
+    await navigator.serviceWorker.ready;
+    state.swRegistration = reg;
+    return reg;
+  } catch {
+    return null;
+  }
+}
+
+async function initPushNotifications() {
+  const reg = await getSwRegistration();
+  if (!reg) return;
+
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    const msg = event?.data;
+    if (msg?.type === 'SORASOUND_OPEN_TARGET') {
+      handleNotificationDeepLink({
+        trackId: msg.trackId,
+        playlistId: msg.playlistId,
+      });
+    }
+  });
+
+  if (!('PushManager' in window) || !reg.pushManager) {
+    updateNotifyButtonUI();
+    return;
+  }
+
+  try {
+    const existing = await reg.pushManager.getSubscription();
+    state.pushSubscribed = Boolean(existing);
+    updateNotifyButtonUI();
+    if (existing && navigator.onLine !== false) {
+      fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ subscription: existing.toJSON() }),
+      }).catch(() => {});
+    }
+  } catch {
+    updateNotifyButtonUI();
+  }
+}
+
+async function togglePushNotifications() {
+  if (isIosNonStandalone()) {
+    openModal('🔔 Notification (iPhone)', [
+      el('p', {
+        style: 'margin:0;line-height:1.65;font-size:0.9rem;color:var(--text-secondary);',
+        textContent: t('notifyIosPwaHint'),
+      }),
+    ]);
+    return;
+  }
+
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
+    showToast(t('notifyUnsupportedToast'));
+    return;
+  }
+
+  const reg = await getSwRegistration();
+  if (!reg?.pushManager) {
+    showToast(t('notifyUnsupportedToast'));
+    return;
+  }
+
+  if (els.notifyToggleBtn) els.notifyToggleBtn.disabled = true;
+  try {
+    const existing = await reg.pushManager.getSubscription();
+    if (existing) {
+      const endpoint = existing.endpoint;
+      await existing.unsubscribe().catch(() => {});
+      await fetch('/api/push/unsubscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint }),
+      }).catch(() => {});
+      state.pushSubscribed = false;
+      updateNotifyButtonUI();
+      showToast(t('notifyDisabledToast'));
+      return;
+    }
+
+    const permission =
+      Notification.permission === 'granted'
+        ? 'granted'
+        : await Notification.requestPermission();
+    if (permission !== 'granted') {
+      showToast(t('notifyDeniedToast'));
+      return;
+    }
+
+    const keyData = await apiJson('/api/push/public-key');
+    if (!keyData?.enabled || !keyData?.publicKey) {
+      showToast(t('notifyUnsupportedToast'));
+      return;
+    }
+
+    const sub = await reg.pushManager.subscribe({
+      userVisibleOnly: true,
+      applicationServerKey: urlBase64ToUint8Array(keyData.publicKey),
+    });
+
+    await apiJson('/api/push/subscribe', {
+      method: 'POST',
+      body: JSON.stringify({ subscription: sub.toJSON() }),
+    });
+
+    state.pushSubscribed = true;
+    updateNotifyButtonUI();
+    playNotificationChime();
+    showToast(t('notifyEnabledToast'));
+  } catch (err) {
+    showToast(err?.message || t('notifyUnsupportedToast'));
+  } finally {
+    if (els.notifyToggleBtn) els.notifyToggleBtn.disabled = false;
+  }
+}
+
+function handleNotificationDeepLink({ trackId = null, playlistId = null } = {}) {
+  let targetTrackId = trackId;
+  let targetPlaylistId = playlistId;
+
+  if (!targetTrackId && !targetPlaylistId) {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      targetTrackId = params.get('play');
+      targetPlaylistId = params.get('playlist');
+      if (targetTrackId || targetPlaylistId) {
+        const cleanUrl = `${window.location.pathname}${window.location.hash || ''}`;
+        window.history.replaceState({}, '', cleanUrl);
+      }
+    } catch {
+      return;
+    }
+  }
+
+  if (targetPlaylistId) {
+    const pl = state.playlists.find((p) => p.id === targetPlaylistId);
+    if (pl) {
+      state.activeFilter = pl.id;
+      state.searchQuery = '';
+      if (els.librarySearch) els.librarySearch.value = '';
+      renderFilters();
+      renderOfflineBanner();
+      renderTracks();
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+      return;
+    }
+  }
+
+  if (targetTrackId) {
+    const tracks = getFilteredTracks();
+    const inView = tracks.find((tr) => tr.id === targetTrackId);
+    const targetList = inView ? tracks : state.tracks;
+    if (targetList.some((tr) => tr.id === targetTrackId)) {
+      player.setQueue(targetList, targetTrackId);
+      openNowPlayingSheet();
+    }
+  }
+}
+
 async function init() {
   applyTheme(state.theme, { persist: false });
   bindEvents();
   requestPersistentStorage();
   const cached = loadLibraryCache();
+  const prevCachedCount = cached.tracks.length;
+  const prevTopTrackId = cached.tracks[0]?.id || null;
   if (cached.tracks.length > 0) {
     state.tracks = cached.tracks;
     state.playlists = cached.playlists;
@@ -3220,12 +3453,18 @@ async function init() {
   applyLanguage();
   updateTransportSettingsUI();
   await refreshLibrary();
+  handleNotificationDeepLink();
+  if (
+    prevCachedCount > 0 &&
+    state.tracks.length > prevCachedCount &&
+    state.tracks[0]?.id &&
+    state.tracks[0].id !== prevTopTrackId
+  ) {
+    showToast(`${t('notifyNewSongsArrived')} (${state.tracks[0].title})`);
+  }
   await refreshHealth();
   startAnalyticsHeartbeat();
-
-  if ('serviceWorker' in navigator) {
-    navigator.serviceWorker.register('/sw.js').catch(() => {});
-  }
+  initPushNotifications();
 }
 
 init();

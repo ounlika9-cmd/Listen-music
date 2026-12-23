@@ -1511,3 +1511,102 @@ test('Supabase keepalive pings both PostgREST (Postgres) and Storage API across 
   const direct = await keepAliveAllSupabasePools({ force: true, timeoutMs: 3000 });
   assert.equal(direct.alive, 2);
 });
+
+test('Web Push notifications auto-generate VAPID keys, subscribe devices, notify on new playlists/tracks, broadcast, and prune expired 410 endpoints', async (t) => {
+  ensureStorageDirs();
+  const { resetPushCacheForTest, setPushSenderForTest } = await import('../server/pushService.js');
+  const app = await createApp();
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+
+  const delivered = [];
+  let failEndpointOnce410 = '';
+  setPushSenderForTest(async (sub, payloadStr) => {
+    if (failEndpointOnce410 && sub.endpoint === failEndpointOnce410) {
+      const err = new Error('Gone');
+      err.statusCode = 410;
+      throw err;
+    }
+    delivered.push({ endpoint: sub.endpoint, payload: JSON.parse(payloadStr) });
+  });
+
+  const ep1 = `https://push.example.test/sub-${Date.now()}-1`;
+  const ep2 = `https://push.example.test/sub-${Date.now()}-2`;
+  let createdPlId = null;
+
+  t.after(async () => {
+    setPushSenderForTest(null);
+    resetPushCacheForTest();
+    await fetch(`${baseUrl}/api/push/unsubscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: ep1 }),
+    }).catch(() => {});
+    await fetch(`${baseUrl}/api/push/unsubscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: ep2 }),
+    }).catch(() => {});
+    if (createdPlId) {
+      await fetch(`${baseUrl}/api/playlists/${createdPlId}`, { method: 'DELETE' }).catch(() => {});
+    }
+    server.close();
+  });
+
+  // 1) Public VAPID key is available automatically
+  const keyRes = await fetch(`${baseUrl}/api/push/public-key`);
+  assert.equal(keyRes.status, 200);
+  const keyData = await keyRes.json();
+  assert.equal(keyData.enabled, true);
+  assert.ok(keyData.publicKey.length > 40);
+
+  // 2) Subscribe 2 devices
+  for (const ep of [ep1, ep2]) {
+    const subRes = await fetch(`${baseUrl}/api/push/subscribe`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        subscription: { endpoint: ep, keys: { p256dh: 'test-p256dh-key', auth: 'test-auth-key' } },
+      }),
+    });
+    assert.equal(subRes.status, 201);
+  }
+
+  // 3) Creating a new artist album/playlist automatically pushes notification to all devices
+  const plRes = await fetch(`${baseUrl}/api/playlists`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ name: 'វណ្ណដា New Album' }),
+  });
+  assert.equal(plRes.status, 201);
+  const plJson = await plRes.json();
+  createdPlId = plJson.playlist.id;
+
+  const albumPushes = delivered.filter((d) => d.payload.playlistId === createdPlId);
+  assert.equal(albumPushes.length, 2);
+  assert.ok(albumPushes[0].payload.title.includes('វណ្ណដា New Album'));
+  assert.equal(albumPushes[0].payload.url, `/?playlist=${encodeURIComponent(createdPlId)}`);
+
+  // 4) Manual broadcast prunes expired 410 subscription automatically
+  failEndpointOnce410 = ep2;
+  const bcRes = await fetch(`${baseUrl}/api/push/broadcast`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ title: '🎵 បទថ្មី!', body: 'ចុចស្ដាប់ឥឡូវ' }),
+  });
+  assert.equal(bcRes.status, 200);
+  const bcJson = await bcRes.json();
+  assert.equal(bcJson.ok, true);
+  assert.equal(bcJson.removed, 1);
+  assert.ok(bcJson.sent >= 1);
+
+  // 5) Unsubscribe cleans remaining test endpoint
+  const unsubRes = await fetch(`${baseUrl}/api/push/unsubscribe`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ endpoint: ep1 }),
+  });
+  assert.equal(unsubRes.status, 200);
+});

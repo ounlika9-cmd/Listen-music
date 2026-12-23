@@ -401,6 +401,52 @@
           </div>
 
           <div class="card" style="margin-bottom: 16px;">
+            <div class="admin-count-row" style="margin-bottom: 10px;">
+              <h2 class="admin-section-title" style="margin: 0;" id="push-section-title">
+                🔔 ផ្ញើ Notification ប្រកាសបទ / អាល់ប៊ុមថ្មី
+              </h2>
+              <span id="admin-push-count" class="admin-count-pill">0 ឧបករណ៍</span>
+            </div>
+            <p class="admin-status-note" style="margin: 0 0 12px;">
+              រាល់ពេលបញ្ចូលបទថ្មី ឬបង្កើត Playlist ថ្មី កម្មវិធីនឹងផ្ញើ Notification ស្វ័យប្រវត្តិ។ អ្នកក៏អាចផ្ញើប្រកាសដោយផ្ទាល់នៅខាងក្រោមបានដែរ៖
+            </p>
+            <form id="admin-push-form" class="converter-form">
+              <div class="admin-form-grid">
+                <div>
+                  <label for="push-title-input" class="field-label">ចំណងជើង Notification</label>
+                  <input
+                    type="text"
+                    id="push-title-input"
+                    class="admin-text-input"
+                    placeholder="ឧ. 🎵 អាល់ប៊ុមថ្មីរបស់ វណ្ណដា!"
+                    required
+                  />
+                </div>
+                <div>
+                  <label for="push-playlist-select" class="field-label">ភ្ជាប់ទៅ Playlist / តារាចម្រៀង (ស្រេចចិត្ត)</label>
+                  <select id="push-playlist-select" class="admin-select"></select>
+                </div>
+              </div>
+              <div>
+                <label for="push-body-input" class="field-label">ខ្លឹមសារដំណឹង</label>
+                <input
+                  type="text"
+                  id="push-body-input"
+                  class="admin-text-input"
+                  placeholder="ឧ. ចុចដើម្បីស្ដាប់បទថ្មីៗទាំងអស់ឥឡូវនេះ!"
+                  required
+                />
+              </div>
+              <div class="convert-actions">
+                <button type="submit" class="btn btn-primary" id="admin-push-submit">
+                  🔔 ផ្ញើ Notification ទៅគ្រប់ឧបករណ៍
+                </button>
+              </div>
+              <div id="admin-push-status" class="admin-status-note"></div>
+            </form>
+          </div>
+
+          <div class="card" style="margin-bottom: 16px;">
             <h2 class="admin-section-title" id="health-section-title">📊 ស្ថានភាពប្រព័ន្ធ &amp; បណ្ណាល័យ</h2>
             <div class="health-grid" id="admin-health-grid"></div>
           </div>
