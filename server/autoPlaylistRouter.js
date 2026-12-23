@@ -138,6 +138,7 @@ const ARTIST_ALIAS_GROUPS = [
   ['ខាត់ សុឃីម', 'ខាត់ សុខីម', 'ខាត់សុឃីម', 'khat sokhim', 'khat sokim'],
   ['ពែកមី', 'ពែក មី', 'pekmi', 'peakmi'],
   ['ចឺម', 'នាយ ចឺម', 'neay jerm'],
+  ['ព្រះនាង ជេនណា', 'ព្រះនាង នរោត្តម ជេនណា', 'នរោត្តម ជេនណា', 'ជេនណា', 'jenna norodom', 'princess jenna'],
 ];
 
 function cleanText(value) {

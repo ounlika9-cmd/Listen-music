@@ -1076,6 +1076,7 @@ const ARTIST_PORTRAITS = [
   { match: ['ខាត់ សុឃីម', 'ខាត់ សុខីម', 'ខាត់សុឃីម', 'khat sokhim', 'khat sokim'], src: '/images/artists/khat-sokhim.jpg' },
   { match: ['ពែកមី', 'ពែក មី', 'pekmi', 'peakmi'], src: '/images/artists/pekmi.jpg' },
   { match: ['ចឺម', 'នាយ ចឺម', 'neay jerm', 'jerm'], src: '/images/artists/neay-jerm.jpg' },
+  { match: ['ព្រះនាង ជេនណា', 'នរោត្តម ជេនណា', 'ជេនណា', 'jenna norodom', 'princess jenna'], src: '/images/artists/jenna-norodom.jpg' },
   { match: ['ស៊ីន ស៊ីសាមុត', 'ស៊ិន ស៊ីសាមុត', 'ស៊ីនស៊ីសាមុត', 'sinn sisamouth', 'sin sisamouth'], src: '/images/artists/sinn-sisamouth.jpg' },
   { match: ['ប៉ែន រ៉ន', 'ប៉ែនរ៉ន', 'pen ran', 'pan ron', 'pen ron'], src: '/images/artists/pen-ran.jpg' },
   { match: ['រស់ សេរីសុទ្ធា', 'រស់ សិរីសុទ្ធា', 'រស់សេរីសុទ្ធា', 'ros sereysothea', 'ros serey sothea'], src: '/images/artists/ros-sereysothea.jpg' },
