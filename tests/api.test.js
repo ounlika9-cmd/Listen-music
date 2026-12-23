@@ -1348,6 +1348,45 @@ test('BackgroundAudioEngine handles offline 10-track queue, lock-screen pause/pl
     docTarget.dispatchEvent(new Event('visibilitychange'));
     await new Promise((r) => setTimeout(r, 15));
     assert.equal(engine.isPlaying, false, 'Intentional user pause must stay paused when returning to foreground');
+
+    // 4) Updating lyrics via AI generation or editor must NEVER interrupt audio, reset MediaMetadata, or reload src
+    await engine.play();
+    assert.equal(engine.isPlaying, true);
+    const prevSrc = engine.mainAudio.src;
+    const prevPlayCalls = engine.mainAudio.playCalls;
+    const prevMetadata = nav.mediaSession.metadata;
+    let queueChangedOnLyricsOnly = false;
+    engine.addEventListener('queuechange', () => {
+      queueChangedOnLyricsOnly = true;
+    });
+    engine.syncUpdatedTrack({
+      ...engine.currentTrack,
+      lyrics: '[00:01.00] ទំនុកច្រៀងថ្មី\n[00:05.00] ជួរទីពីរ',
+    });
+    assert.equal(engine.currentTrack.lyrics, '[00:01.00] ទំនុកច្រៀងថ្មី\n[00:05.00] ជួរទីពីរ');
+    assert.equal(engine.isPlaying, true, 'Song must remain playing after lyrics update');
+    assert.equal(engine.mainAudio.src, prevSrc, 'Audio src must remain untouched after lyrics update');
+    assert.equal(engine.mainAudio.playCalls, prevPlayCalls, 'Audio must not restart on lyrics update');
+    assert.equal(nav.mediaSession.metadata, prevMetadata, 'MediaMetadata must not reset when only lyrics changed');
+    assert.equal(queueChangedOnLyricsOnly, false, 'Queue should not rebuild when only lyrics changed');
+
+    // 4b) ensurePlaybackActive recovers involuntary pause without disturbing intentional user pause
+    engine.mainAudio.paused = true;
+    engine.mainAudio.dispatchEvent(new Event('pause'));
+    engine.ensurePlaybackActive();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(engine.isPlaying, true, 'ensurePlaybackActive must resume involuntary pause');
+
+    engine.pause({ byUser: true });
+    engine.ensurePlaybackActive();
+    await new Promise((r) => setTimeout(r, 15));
+    assert.equal(engine.isPlaying, false, 'ensurePlaybackActive must never override intentional user pause');
+
+    // 4c) updateOfflineTrackMeta persists lyrics without touching IndexedDB audioBlob or calling fetch
+    const { updateOfflineTrackMeta } = await import(`../public/js/offlineStore.js?test=${Date.now()}`);
+    updateOfflineTrackMeta({ ...engine.currentTrack, lyrics: '[00:02.00] Offline lyric saved' });
+    const rawMeta = store.get('sorasound_offline_meta_v1');
+    assert.ok(rawMeta && rawMeta.includes('Offline lyric saved'), 'updateOfflineTrackMeta should persist updated lyrics');
   } finally {
     URL.createObjectURL = origCreateObj;
     URL.revokeObjectURL = origRevokeObj;
@@ -1359,4 +1398,116 @@ test('BackgroundAudioEngine handles offline 10-track queue, lock-screen pause/pl
     globalThis.MediaMetadata = prevGlobals.MediaMetadata;
     globalThis.indexedDB = prevGlobals.indexedDB;
   }
+});
+
+test('Supabase keepalive pings both PostgREST (Postgres) and Storage API across all pools (including Pool 6) and Vercel schedule handler works', async (t) => {
+  const { keepAliveAllSupabasePools, resetPoolKeepaliveState } = await import('../server/supabaseClient.js');
+  const { POST: schedulePost } = await import('../api/schedules/supabase-keepalive.js');
+
+  const hits = { pool1Db: 0, pool1Storage: 0, pool6Db: 0, pool6Storage: 0 };
+
+  const mockPool1 = express();
+  mockPool1.use(express.json());
+  mockPool1.get('/rest/v1/tracks', (_req, res) => {
+    hits.pool1Db += 1;
+    res.json([]);
+  });
+  mockPool1.post('/storage/v1/object/list/music', (_req, res) => {
+    hits.pool1Storage += 1;
+    res.json([]);
+  });
+
+  const mockPool6 = express();
+  mockPool6.use(express.json());
+  mockPool6.get('/rest/v1/', (_req, res) => {
+    hits.pool6Db += 1;
+    res.json({ swagger: '2.0' });
+  });
+  mockPool6.post('/storage/v1/object/list/music', (_req, res) => {
+    hits.pool6Storage += 1;
+    res.json([]);
+  });
+
+  const s1 = await new Promise((resolve) => {
+    const s = mockPool1.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const s6 = await new Promise((resolve) => {
+    const s = mockPool6.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const app = await createApp();
+  const appServer = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+
+  t.after(() => {
+    delete process.env.SUPABASE_URL;
+    delete process.env.SUPABASE_PUBLISHABLE_KEY;
+    delete process.env.SUPABASE_SECRET_KEY;
+    delete process.env.SUPABASE_BUCKET;
+    delete process.env.SUPABASE_STORAGE_6_URL;
+    delete process.env.SUPABASE_STORAGE_6_SECRET_KEY;
+    delete process.env.SUPABASE_STORAGE_6_BUCKET;
+    resetPoolKeepaliveState();
+    s1.close();
+    s6.close();
+    appServer.close();
+  });
+
+  process.env.SUPABASE_URL = `http://127.0.0.1:${s1.address().port}`;
+  process.env.SUPABASE_PUBLISHABLE_KEY = 'pub1';
+  process.env.SUPABASE_SECRET_KEY = 'sec1';
+  process.env.SUPABASE_BUCKET = 'music';
+  process.env.SUPABASE_STORAGE_6_URL = `http://127.0.0.1:${s6.address().port}`;
+  process.env.SUPABASE_STORAGE_6_SECRET_KEY = 'sec6';
+  process.env.SUPABASE_STORAGE_6_BUCKET = 'music';
+  resetPoolKeepaliveState();
+
+  // 1) GET /api/keepalive pings both Pool 1 and Pool 6 (Postgres + Storage)
+  const appUrl = `http://127.0.0.1:${appServer.address().port}`;
+  const res = await fetch(`${appUrl}/api/keepalive`);
+  assert.equal(res.status, 200);
+  const data = await res.json();
+  assert.equal(data.ok, true);
+  assert.equal(data.total, 2);
+  assert.equal(data.alive, 2);
+  assert.equal(hits.pool1Db, 1);
+  assert.equal(hits.pool1Storage, 1);
+  assert.equal(hits.pool6Db, 1);
+  assert.equal(hits.pool6Storage, 1);
+  assert.equal(data.pools[1].index, 6);
+  assert.equal(data.pools[1].dbOk, true);
+  assert.equal(data.pools[1].storageOk, true);
+  assert.equal(data.pools[1].secretKey, undefined);
+
+  // 2) Health reports keepalive summary
+  const health = await (await fetch(`${appUrl}/api/health`)).json();
+  assert.equal(health.cloud.keepalive.alive, 2);
+  assert.equal(health.cloud.keepalive.total, 2);
+
+  // 3) Private Vercel Schedule handler invokes keepalive cleanly
+  const schedPkg = await import('@vercel/schedules');
+  const scheduleReq = new Request('https://example.com/api/schedules/supabase-keepalive', {
+    method: 'POST',
+    headers: {
+      [schedPkg.CLOUD_EVENT_ID_HEADER]: 'exec-test-1',
+      [schedPkg.CLOUD_EVENT_SPEC_VERSION_HEADER]: '1.0',
+      [schedPkg.CLOUD_EVENT_TYPE_HEADER]: schedPkg.SCHEDULE_CLOUD_EVENT_TYPE,
+      [schedPkg.CLOUD_EVENT_SOURCE_HEADER]: 'vercel-schedules',
+      [schedPkg.SCHEDULE_ID_HEADER]: 'sched-1',
+      [schedPkg.SCHEDULE_NAME_HEADER]: 'supabase-keepalive',
+      [schedPkg.SCHEDULE_NAMESPACE_HEADER]: 'default',
+      [schedPkg.SCHEDULE_SCHEDULED_AT_HEADER]: new Date().toISOString(),
+      [schedPkg.SCHEDULE_SOURCE_HEADER]: 'static',
+      [schedPkg.SCHEDULE_EXPRESSION_HEADER]: '0 3 * * *',
+    },
+  });
+  const schedRes = await schedulePost(scheduleReq);
+  assert.equal(schedRes.status, 200);
+  assert.equal(hits.pool1Db, 2);
+  assert.equal(hits.pool6Db, 2);
+  assert.equal(hits.pool6Storage, 2);
+
+  // 4) Direct helper honors force=true
+  const direct = await keepAliveAllSupabasePools({ force: true, timeoutMs: 3000 });
+  assert.equal(direct.alive, 2);
 });

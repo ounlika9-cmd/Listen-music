@@ -304,23 +304,20 @@
 
 .xmas-bulb {
   animation: xmasTwinkle 2.2s ease-in-out infinite;
-  filter: drop-shadow(0 0 4px rgba(239, 68, 68, 0.6));
+  will-change: opacity;
 }
 .xmas-bulb.b2,
 .xmas-bulb.b6,
 .xmas-bulb.b10 {
   animation-delay: 0.4s;
-  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.95));
 }
 .xmas-bulb.b3,
 .xmas-bulb.b7 {
   animation-delay: 0.85s;
-  filter: drop-shadow(0 0 4px rgba(250, 204, 21, 0.8));
 }
 .xmas-bulb.b4,
 .xmas-bulb.b9 {
   animation-delay: 1.25s;
-  filter: drop-shadow(0 0 4px rgba(34, 197, 94, 0.7));
 }
 
 @keyframes xmasTwinkle {
@@ -356,8 +353,8 @@
 
 .xmas-santa-svg {
   flex-shrink: 0;
-  filter: drop-shadow(0 3px 6px rgba(185, 28, 28, 0.2));
   animation: xmasBob 3.2s ease-in-out infinite;
+  will-change: transform;
 }
 
 .xmas-greeting {
@@ -385,7 +382,7 @@
 }
 
 .xmas-item {
-  filter: drop-shadow(0 2px 4px rgba(185, 28, 28, 0.16));
+  will-change: transform;
 }
 
 .xmas-sway-a {
@@ -495,18 +492,19 @@
   }
 }
 
-body.player-playing .artwork-wrap img {
+body.player-playing .now-playing-sheet.open .artwork-wrap img {
   animation: vinylDiscSpin 22s linear infinite;
+  will-change: transform;
 }
 
-body:not(.player-playing) .artwork-wrap img {
-  animation: vinylDiscSpin 22s linear infinite;
-  animation-play-state: paused;
+body:not(.player-playing) .now-playing-sheet.open .artwork-wrap img,
+.now-playing-sheet:not(.open) .artwork-wrap img {
+  animation: none;
 }
 
 @media (prefers-reduced-motion: reduce) {
-  body.player-playing .artwork-wrap img,
-  body:not(.player-playing) .artwork-wrap img {
+  body.player-playing .now-playing-sheet.open .artwork-wrap img,
+  body:not(.player-playing) .now-playing-sheet.open .artwork-wrap img {
     animation: none;
   }
 }
@@ -549,25 +547,24 @@ input {
 .orb {
   position: absolute;
   border-radius: 999px;
-  filter: blur(90px);
   opacity: var(--orb-opacity);
-  transition: background 300ms ease;
+  contain: strict;
 }
 
 .orb-1 {
-  width: 360px;
-  height: 360px;
-  background: radial-gradient(circle, var(--orb-1), transparent 70%);
-  top: -110px;
-  right: -90px;
+  width: 520px;
+  height: 520px;
+  background: radial-gradient(circle, var(--orb-1) 0%, transparent 66%);
+  top: -190px;
+  right: -170px;
 }
 
 .orb-2 {
-  width: 380px;
-  height: 380px;
-  background: radial-gradient(circle, var(--orb-2), transparent 70%);
-  bottom: -120px;
-  left: -100px;
+  width: 540px;
+  height: 540px;
+  background: radial-gradient(circle, var(--orb-2) 0%, transparent 66%);
+  bottom: -200px;
+  left: -180px;
 }
 
 .app-shell {
@@ -591,9 +588,10 @@ input {
   gap: 12px;
   padding: calc(14px + env(safe-area-inset-top)) 18px 14px;
   background: var(--bg-header);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border-bottom: 1px solid var(--border);
+  contain: layout style;
 }
 
 .brand {
@@ -982,7 +980,9 @@ input {
   background: var(--bg-card);
   border: 1px solid var(--border);
   cursor: pointer;
-  transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 176px;
+  transition: transform 0.16s ease, border-color 0.16s ease, background 0.16s ease;
 }
 
 .artist-card:hover {
@@ -1244,7 +1244,15 @@ input {
   background: var(--bg-card);
   border: 1px solid var(--border);
   border-radius: var(--radius-md);
-  transition: background 150ms ease, border-color 150ms ease;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 74px;
+  transition: background 140ms ease, border-color 140ms ease;
+}
+
+.track-list-sentinel {
+  height: 1px;
+  width: 100%;
+  pointer-events: none;
 }
 
 .track-item.playing {
@@ -1799,23 +1807,28 @@ input {
   height: var(--mini-h);
   z-index: 30;
   background: var(--bg-mini);
-  backdrop-filter: blur(18px);
-  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
   border: 1px solid var(--border-strong);
   border-radius: 18px;
   overflow: hidden;
   box-shadow: var(--shadow-strong);
+  contain: layout style;
 }
 
 .mini-progress-track {
   height: 3px;
   width: 100%;
   background: var(--surface-tint-hover);
+  overflow: hidden;
 }
 
 .mini-progress-fill {
   height: 100%;
-  width: 0%;
+  width: 100%;
+  transform-origin: left center;
+  transform: scaleX(0);
+  will-change: transform;
   background: linear-gradient(90deg, var(--accent), var(--emerald));
 }
 
@@ -1936,16 +1949,23 @@ input {
   inset: 0;
   z-index: 50;
   background: linear-gradient(180deg, var(--bg-sheet-top) 0%, var(--bg) 62%);
-  transform: translateY(100%);
-  transition: transform 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  transform: translate3d(0, 100%, 0);
+  visibility: hidden;
+  pointer-events: none;
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 240ms;
+  will-change: transform;
   display: flex;
   flex-direction: column;
   overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
   padding: calc(14px + env(safe-area-inset-top)) 18px calc(24px + env(safe-area-inset-bottom));
 }
 
 .now-playing-sheet.open {
-  transform: translateY(0);
+  transform: translate3d(0, 0, 0);
+  visibility: visible;
+  pointer-events: auto;
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.2, 1), visibility 0s linear 0s;
 }
 
 .sheet-header {
@@ -2399,7 +2419,9 @@ button.lyric-line:hover {
 
 .ai-eq-bars span {
   width: 3px;
+  height: 18px;
   border-radius: 99px;
+  transform-origin: bottom center;
   background: linear-gradient(180deg, var(--emerald), var(--accent));
   animation: aiEqPulse 0.9s ease-in-out infinite alternate;
 }
@@ -2414,10 +2436,10 @@ button.lyric-line:hover {
 
 @keyframes aiEqPulse {
   from {
-    height: 5px;
+    transform: scaleY(0.28);
   }
   to {
-    height: 18px;
+    transform: scaleY(1);
   }
 }
 
@@ -2896,6 +2918,8 @@ button.lyric-line:hover {
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   border: 1px solid var(--border);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 64px;
 }
 
 .admin-track-left {
@@ -3311,9 +3335,8 @@ button.lyric-line:hover {
   font-family: var(--font-mono);
   font-size: 0.7rem;
   font-weight: 700;
-  background: rgba(9, 11, 16, 0.78);
+  background: rgba(9, 11, 16, 0.86);
   color: #f3f5f9;
-  backdrop-filter: blur(6px);
 }
 
 .popular-play-badge {

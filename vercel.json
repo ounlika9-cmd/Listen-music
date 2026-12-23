@@ -1,14 +1,30 @@
 {
+  "$schema": "https://openapi.vercel.sh/vercel.json",
   "version": 2,
   "regions": ["sin1"],
   "functions": {
     "api/index.js": {
       "maxDuration": 60
+    },
+    "api/schedules/supabase-keepalive.js": {
+      "maxDuration": 30,
+      "experimentalTriggers": [
+        {
+          "type": "schedule/v1beta"
+        }
+      ]
+    }
+  },
+  "schedules": {
+    "supabase-keepalive": {
+      "schedule": "0 3 * * *",
+      "timezone": "Asia/Phnom_Penh",
+      "function": "api/schedules/supabase-keepalive"
     }
   },
   "rewrites": [
     {
-      "source": "/api/(.*)",
+      "source": "/api/((?!schedules/).*)",
       "destination": "/api/index.js"
     },
     {

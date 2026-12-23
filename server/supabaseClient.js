@@ -115,28 +115,136 @@ export function resetPoolUsageCache() {
 }
 
 let lastPoolKeepaliveAt = 0;
+let lastKeepaliveSummary = null;
+const KEEPALIVE_COOLDOWN_MS = 6 * 60 * 60 * 1000;
+
+export function resetPoolKeepaliveState() {
+  lastPoolKeepaliveAt = 0;
+  lastKeepaliveSummary = null;
+}
+
+export function getLastPoolKeepaliveSummary() {
+  return lastKeepaliveSummary;
+}
+
+async function pingSingleSupabasePool(pool, timeoutMs) {
+  const startedAt = Date.now();
+  let host = pool.url;
+  try {
+    host = new URL(pool.url).host;
+  } catch {}
+
+  const cfg = getSupabaseConfig();
+  const apiKey = pool.secretKey || (pool.isPrimary ? cfg.publishableKey : '');
+  if (!pool.url || !apiKey) {
+    return {
+      index: pool.index,
+      host,
+      bucket: pool.bucket,
+      ok: false,
+      dbOk: false,
+      storageOk: false,
+      skipped: true,
+      ms: Date.now() - startedAt,
+    };
+  }
+
+  const headers = {
+    apikey: apiKey,
+    Authorization: `Bearer ${apiKey}`,
+    Accept: 'application/json',
+  };
+
+  // 1) Direct PostgREST query -> hits PostgreSQL (required to prevent Supabase Free 7-day auto-pause)
+  const dbUrl = pool.isPrimary
+    ? `${pool.url}/rest/v1/tracks?select=id&limit=1`
+    : `${pool.url}/rest/v1/`;
+  const dbPing = fetch(dbUrl, {
+    method: 'GET',
+    headers,
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+    .then((res) => res.ok)
+    .catch(() => false);
+
+  // 2) Direct Storage API query (storage.objects list + storage.buckets) -> hits Postgres storage schema (bypasses CDN)
+  const storageListUrl = `${pool.url}/storage/v1/object/list/${encodeURIComponent(pool.bucket)}`;
+  const storagePing = fetch(storageListUrl, {
+    method: 'POST',
+    headers: { ...headers, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prefix: '', limit: 1 }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+    .then(async (res) => {
+      if (res.ok) return true;
+      const bucketRes = await fetch(
+        `${pool.url}/storage/v1/bucket/${encodeURIComponent(pool.bucket)}`,
+        { method: 'GET', headers, signal: AbortSignal.timeout(timeoutMs) }
+      ).catch(() => null);
+      return Boolean(bucketRes?.ok);
+    })
+    .catch(() => false);
+
+  const [dbOk, storageOk] = await Promise.all([dbPing, storagePing]);
+  return {
+    index: pool.index,
+    host,
+    bucket: pool.bucket,
+    ok: Boolean(dbOk || storageOk),
+    dbOk: Boolean(dbOk),
+    storageOk: Boolean(storageOk),
+    ms: Date.now() - startedAt,
+  };
+}
 
 /**
- * Sends a lightweight background API ping to secondary Supabase storage projects
- * at most once every 6 hours so Supabase Free projects stay active and never auto-pause.
+ * Actively pings ALL configured Supabase projects (Pool 1..N) against both PostgREST (Postgres)
+ * and Storage API in parallel and awaits completion so Vercel Serverless never aborts the requests.
+ * Prevents Supabase Free projects from auto-pausing after 7 days of inactivity even when no songs
+ * from a specific pool have been streamed recently.
  */
-export function touchExtraSupabasePools() {
-  if (process.env.SORASOUND_DISABLE_ENV === '1') return;
+export async function keepAliveAllSupabasePools({
+  force = false,
+  timeoutMs = 4500,
+  cooldownMs = KEEPALIVE_COOLDOWN_MS,
+} = {}) {
+  if (!force && process.env.SORASOUND_DISABLE_ENV === '1') {
+    return { skipped: true, reason: 'disabled', pools: [] };
+  }
   const now = Date.now();
-  if (now - lastPoolKeepaliveAt < 6 * 60 * 60 * 1000) return;
+  if (!force && lastPoolKeepaliveAt > 0 && now - lastPoolKeepaliveAt < cooldownMs) {
+    return {
+      skipped: true,
+      reason: 'cooldown',
+      lastPingAt: lastPoolKeepaliveAt,
+      pools: lastKeepaliveSummary?.pools || [],
+    };
+  }
 
-  const extraPools = getSupabaseStoragePools().filter((p) => !p.isPrimary && p.url && p.secretKey);
-  if (extraPools.length === 0) return;
+  const pools = getSupabaseStoragePools().filter((p) => p.url && (p.secretKey || p.isPrimary));
+  if (pools.length === 0) {
+    return { skipped: true, reason: 'no_pools', pools: [] };
+  }
 
   lastPoolKeepaliveAt = now;
-  for (const pool of extraPools) {
-    try {
-      const client = getPoolAdminClient(pool);
-      client.storage.getBucket(pool.bucket).catch(() => {});
-    } catch {
-      // Best-effort keepalive
-    }
-  }
+  const results = await Promise.all(pools.map((pool) => pingSingleSupabasePool(pool, timeoutMs)));
+  const summary = {
+    skipped: false,
+    timestamp: new Date().toISOString(),
+    total: results.length,
+    alive: results.filter((r) => r.ok).length,
+    pools: results,
+  };
+  lastKeepaliveSummary = summary;
+  return summary;
+}
+
+/**
+ * Backwards-compatible throttled keepalive helper invoked from `/api/health`.
+ * Returns a Promise so callers can `await` it before closing a serverless response.
+ */
+export function touchExtraSupabasePools({ force = false, timeoutMs = 4500 } = {}) {
+  return keepAliveAllSupabasePools({ force, timeoutMs });
 }
 
 function resetIfEnvChanged() {

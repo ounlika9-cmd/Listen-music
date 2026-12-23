@@ -188,6 +188,7 @@ export const TRANSLATIONS = {
     popularPlayTopBtn: '▶ ចាក់ពីលេខ ១',
     playsUnit: 'ដង',
     popularTag: 'ពេញនិយម',
+    queueShowMoreBtn: 'បង្ហាញបទបន្ទាប់ទៀត',
   },
   en: {
     appTitle: 'ស្តាប់តន្ត្រី',
@@ -378,6 +379,7 @@ export const TRANSLATIONS = {
     popularPlayTopBtn: '▶ Play from #1',
     playsUnit: 'plays',
     popularTag: 'Trending',
+    queueShowMoreBtn: 'Show more in queue',
   },
 };
 

@@ -17,6 +17,7 @@
   },
   "dependencies": {
     "@supabase/supabase-js": "2.120.0",
+    "@vercel/schedules": "^0.1.0",
     "express": "^5.1.0",
     "multer": "^2.0.1",
     "qrcode": "^1.5.4"

@@ -59,6 +59,7 @@ export class BackgroundAudioEngine extends EventTarget {
     this._isSwitchingTrack = false;
     this._lastKnownTime = 0;
     this._lastArtworkUrl = null;
+    this._lastMediaMetadataSig = '';
     this._nearEndTimerId = null;
     this._advancingFromEndSeq = -1;
     this._stallTimerId = null;
@@ -419,7 +420,7 @@ export class BackgroundAudioEngine extends EventTarget {
       const targetSrc = nextEnabled ? this.#buildKaraokeSrc(currentSrc) : this.#stripKaraokeParam(currentSrc);
       if (toEl.src !== targetSrc) {
         toEl.src = targetSrc;
-        await waitForMetadata(toEl);
+        await waitForMetadata(toEl, { forceNewLoad: true });
       }
       if (nextEnabled) {
         this.karaokeWorkletNode?.port?.postMessage({ type: 'reset' });
@@ -651,16 +652,56 @@ export class BackgroundAudioEngine extends EventTarget {
   }
 
   syncUpdatedTrack(updatedTrack) {
+    if (!updatedTrack?.id) return;
     const idx = this.queue.findIndex((t) => t.id === updatedTrack.id);
-    if (idx !== -1) {
-      this.queue[idx] = updatedTrack;
-      if (idx === this.currentIndex) {
-        const coverUrl =
+    if (idx === -1) return;
+
+    const prev = this.queue[idx];
+    this.queue[idx] = { ...prev, ...updatedTrack };
+
+    const titleChanged = prev?.title !== updatedTrack.title;
+    const artistChanged = prev?.artist !== updatedTrack.artist;
+    const albumChanged = prev?.album !== updatedTrack.album;
+    const coverChanged = Boolean(updatedTrack.coverUrl && prev?.coverUrl !== updatedTrack.coverUrl);
+    const durationChanged = (Number(prev?.duration) || 0) !== (Number(updatedTrack.duration) || 0);
+
+    // Avoid touching navigator.mediaSession.metadata or rebuilding the queue when only
+    // non-audio metadata (like lyrics or favorite) changed — resetting MediaMetadata mid-playback
+    // can interrupt/mute audio on iOS Safari and overwrites cached offline artwork data URLs.
+    if (idx === this.currentIndex && (titleChanged || artistChanged || albumChanged || coverChanged)) {
+      const coverUrl = coverChanged
+        ? updatedTrack.coverUrl
+        : this._lastArtworkUrl ||
           updatedTrack.coverUrl ||
           `${window.location.origin}/api/cover/${encodeURIComponent(updatedTrack.id)}`;
-        this.#updateMediaMetadata(updatedTrack, coverUrl);
+      this.#updateMediaMetadata(this.queue[idx], coverUrl, { force: true });
+      if (this.isPlaying) {
+        this.#setMediaPlaybackState('playing');
       }
+    }
+
+    if (titleChanged || durationChanged) {
       this.#emit('queuechange');
+    }
+  }
+
+  /**
+   * Ensures active audio output stays audible after non-playback UI actions (such as AI lyrics
+   * generation or opening/closing the lyrics editor modal & mobile keyboard). Never starts
+   * playback if the user intentionally paused.
+   */
+  ensurePlaybackActive() {
+    if (!this.currentTrack || this.userPaused || !this.shouldBePlaying || this._isSwitchingTrack) {
+      return;
+    }
+    const activeEl = this.audio;
+    activeEl.muted = false;
+    activeEl.volume = 1;
+    if (this.karaokeEnabled) {
+      this.#resumeKaraokeContextNonBlocking();
+    }
+    if (activeEl.paused && !activeEl.ended) {
+      this.play({ fromInterruptionRecovery: true }).catch(() => {});
     }
   }
 
@@ -991,7 +1032,7 @@ export class BackgroundAudioEngine extends EventTarget {
 
       const resumeAt = Math.max(0, Number(savedTime) || 0);
       if (resumeAt > 0) {
-        await waitForMetadata(activeEl);
+        await waitForMetadata(activeEl, { forceNewLoad: true });
         if (reqSeq !== this.playRequestSeq) return false;
         const dur = Number.isFinite(activeEl.duration) && activeEl.duration > 0 ? activeEl.duration : 0;
         activeEl.currentTime = dur > 0 ? Math.min(resumeAt, Math.max(0, dur - 0.5)) : resumeAt;
@@ -1608,18 +1649,26 @@ export class BackgroundAudioEngine extends EventTarget {
     this.#updateMediaMetadata(this.currentTrack, artwork);
   }
 
-  #updateMediaMetadata(track, artworkUrl) {
+  #updateMediaMetadata(track, artworkUrl, { force = false } = {}) {
     this._lastArtworkUrl = artworkUrl || `${window.location.origin}/icons/icon-192.png`;
     if (!('mediaSession' in navigator) || typeof MediaMetadata === 'undefined') return;
+    const title = track.title || 'ស្តាប់តន្ត្រី';
+    const artist = track.artist || 'ស្តាប់តន្ត្រី';
+    const album = track.album || 'ស្តាប់តន្ត្រី';
     const safeArtwork = this._lastArtworkUrl;
+    const sig = `${track.id || ''}|${title}|${artist}|${album}|${safeArtwork}`;
+    if (!force && sig === this._lastMediaMetadataSig && navigator.mediaSession.metadata) {
+      return;
+    }
+    this._lastMediaMetadataSig = sig;
     const artType = safeArtwork.endsWith('.png') || safeArtwork.startsWith('data:image/png')
       ? 'image/png'
       : 'image/jpeg';
     try {
       navigator.mediaSession.metadata = new MediaMetadata({
-        title: track.title || 'ស្តាប់តន្ត្រី',
-        artist: track.artist || 'ស្តាប់តន្ត្រី',
-        album: track.album || 'ស្តាប់តន្ត្រី',
+        title,
+        artist,
+        album,
         artwork: [
           { src: safeArtwork, sizes: '96x96', type: artType },
           { src: safeArtwork, sizes: '192x192', type: artType },
@@ -1694,8 +1743,8 @@ function blobToDataUrl(blob) {
   });
 }
 
-function waitForMetadata(audioEl) {
-  if (audioEl.readyState >= 1) return Promise.resolve();
+function waitForMetadata(audioEl, { forceNewLoad = false } = {}) {
+  if (!forceNewLoad && audioEl.readyState >= 1) return Promise.resolve();
   return new Promise((resolve) => {
     const timer = setTimeout(cleanup, 3000);
     function cleanup() {

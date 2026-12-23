@@ -33,8 +33,10 @@ import {
 } from '../libraryStore.js';
 import {
   canWriteSupabase,
+  getLastPoolKeepaliveSummary,
   getPublicStorageUrl,
   isSupabaseConfigured,
+  keepAliveAllSupabasePools,
   touchExtraSupabasePools,
   uploadToSupabaseStorage,
 } from '../supabaseClient.js';
@@ -259,7 +261,9 @@ export function createApiRouter() {
     const gemini = getGeminiConfig();
     const supabaseConfigured = isSupabaseConfigured();
     if (supabaseConfigured && !externalStorage.configured) {
-      touchExtraSupabasePools();
+      // Await the throttled keepalive (runs at most once per 6h) so Vercel Serverless
+      // finishes pinging Pools 1..N before freezing the function container.
+      await touchExtraSupabasePools({ timeoutMs: 4000 }).catch(() => {});
     }
     const configuredPools = supabaseConfigured
       ? getSupabaseStoragePools().map((p) => {
@@ -313,6 +317,13 @@ export function createApiRouter() {
         storageCapacityGb,
         supabasePoolCount,
         pools: configuredPools,
+        keepalive: getLastPoolKeepaliveSummary()
+          ? {
+              lastPingAt: getLastPoolKeepaliveSummary().timestamp,
+              alive: getLastPoolKeepaliveSummary().alive,
+              total: getLastPoolKeepaliveSummary().total,
+            }
+          : null,
       },
       ai: {
         lyricsEnabled: gemini.configured,
@@ -324,6 +335,30 @@ export function createApiRouter() {
       qrDataUrl,
     });
   });
+
+  const handleKeepalive = async (req, res, next) => {
+    try {
+      const cronSecret = (process.env.CRON_SECRET || '').trim();
+      const authHeader = req.get('authorization') || '';
+      const hasValidCronSecret = Boolean(
+        cronSecret && timingSafeMatch(authHeader, `Bearer ${cronSecret}`)
+      );
+      const hasWriteAuth = Boolean(getAppPasscode()) && isWriteAuthorized(req);
+      const isForced = hasValidCronSecret || hasWriteAuth || !getAppPasscode();
+
+      const summary = await keepAliveAllSupabasePools({
+        force: isForced,
+        timeoutMs: 12000,
+        cooldownMs: 10 * 60 * 1000,
+      });
+      res.json({ ok: true, ...summary });
+    } catch (err) {
+      next(err);
+    }
+  };
+
+  router.get('/keepalive', handleKeepalive);
+  router.post('/keepalive', handleKeepalive);
 
   router.get('/tracks', async (_req, res, next) => {
     try {
