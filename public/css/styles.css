@@ -2848,7 +2848,21 @@ button.lyric-line:hover {
 
 /* ADMIN DASHBOARD */
 .admin-shell {
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
   padding-bottom: calc(36px + env(safe-area-inset-bottom));
+}
+
+.admin-main,
+.admin-shell .view,
+.admin-shell .card {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.admin-shell .card {
+  overflow-x: clip;
 }
 
 .admin-title-row {
@@ -2916,13 +2930,17 @@ button.lyric-line:hover {
 
 .admin-form-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+
+.admin-form-grid > * {
+  min-width: 0;
 }
 
 @media (min-width: 640px) {
   .admin-form-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
@@ -2999,13 +3017,15 @@ button.lyric-line:hover {
 }
 
 .admin-count-pill {
-  font-size: 0.8rem;
+  font-size: 0.78rem;
   font-weight: 600;
   color: var(--accent-soft);
   padding: 4px 10px;
   border-radius: 999px;
   background: rgba(var(--accent-rgb), 0.12);
   border: 1px solid rgba(var(--accent-rgb), 0.3);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .admin-audio-preview {
@@ -3020,6 +3040,8 @@ button.lyric-line:hover {
   display: flex;
   flex-direction: column;
   gap: 8px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .admin-track-row,
@@ -3032,6 +3054,9 @@ button.lyric-line:hover {
   border-radius: var(--radius-sm);
   background: var(--bg-input);
   border: 1px solid var(--border);
+  min-width: 0;
+  max-width: 100%;
+  overflow: hidden;
   content-visibility: auto;
   contain-intrinsic-size: auto 64px;
 }
@@ -3042,6 +3067,7 @@ button.lyric-line:hover {
   gap: 10px;
   min-width: 0;
   flex: 1;
+  overflow: hidden;
 }
 
 .admin-track-left img {
@@ -3054,6 +3080,8 @@ button.lyric-line:hover {
 
 .admin-track-meta {
   min-width: 0;
+  flex: 1;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   gap: 2px;
@@ -3114,13 +3142,17 @@ button.lyric-line:hover {
 
 .admin-links-grid {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 12px;
+}
+
+.admin-links-grid > * {
+  min-width: 0;
 }
 
 @media (min-width: 720px) {
   .admin-links-grid {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
@@ -3206,6 +3238,30 @@ button.lyric-line:hover {
   .admin-user-link span {
     display: none;
   }
+
+  .admin-shell .card {
+    padding: 14px 12px;
+  }
+
+  .admin-track-row,
+  .admin-playlist-row {
+    padding: 9px 10px;
+    gap: 8px;
+  }
+
+  .admin-track-left {
+    gap: 8px;
+  }
+
+  .admin-track-left img {
+    width: 38px;
+    height: 38px;
+  }
+
+  .admin-count-pill {
+    font-size: 0.72rem;
+    padding: 3px 8px;
+  }
 }
 
 /* ANALYTICS KPI & CHARTS */
@@ -3215,7 +3271,14 @@ button.lyric-line:hover {
   gap: 10px;
 }
 
+@media (max-width: 480px) {
+  .kpi-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
 .kpi-card {
+  min-width: 0;
   padding: 14px;
   border-radius: var(--radius-md);
   background: var(--bg-input);
@@ -3253,26 +3316,33 @@ button.lyric-line:hover {
 
 .analytics-two-col {
   display: grid;
-  grid-template-columns: 1fr;
+  grid-template-columns: minmax(0, 1fr);
   gap: 16px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.analytics-two-col > * {
+  min-width: 0;
 }
 
 @media (min-width: 780px) {
   .analytics-two-col {
-    grid-template-columns: 1fr 1fr;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
   }
 }
 
 .bar-chart {
   display: grid;
-  grid-template-columns: repeat(7, 1fr);
-  gap: 8px;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 6px;
   align-items: end;
   height: 165px;
   padding-top: 10px;
 }
 
 .bar-col {
+  min-width: 0;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -3328,7 +3398,8 @@ button.lyric-line:hover {
   font-size: 0.78rem;
   font-weight: 700;
   color: var(--accent-soft);
-  min-width: 26px;
+  min-width: 24px;
+  flex-shrink: 0;
 }
 
 /* POPULAR / TRENDING SHELF & CHART */
