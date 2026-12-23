@@ -1,5 +1,6 @@
 export const KHMER_NEW_YEAR_PLAYLIST_NAME = 'កម្រងបទចូលឆ្នាំ';
 export const KHMER_DANCE_PLAYLIST_NAME = 'បទញ៉ាក់';
+export const KHMER_KANTRUM_PLAYLIST_NAME = 'កន្ទ្រឹម';
 
 const SPECIAL_PLAYLIST_KEYWORDS = [
   'កម្រងបទចូលឆ្នាំ',
@@ -10,6 +11,15 @@ const SPECIAL_PLAYLIST_KEYWORDS = [
   'ញ៉ាក់',
   'khmer dance',
   'dance hits',
+  'កន្ទ្រឹម',
+  'កន្រ្ទឹម',
+  'កន្ទឹ្រម',
+  'កន្ត្រឹម',
+  'កន្រ្តឹម',
+  'កន្តឹ្រម',
+  'kantrum',
+  'kontrum',
+  'kantreum',
   'បទបរទេស',
   'បរទេស',
   'international',
@@ -164,6 +174,32 @@ export function isKhmerDancePlaylist(playlist) {
   );
 }
 
+const KHMER_KANTRUM_REGEX =
+  /កន្ទ្រឹម|កន្រ្ទឹម|កន្ទឹ្រម|កន្ត្រឹម|កន្រ្តឹម|កន្តឹ្រម|កន្ទ្រឺម|\bkantrum\b|\bkontrum\b|\bkantreum\b/i;
+
+export function isKhmerKantrumPlaylist(playlist) {
+  const low = cleanText(playlist?.name).toLowerCase();
+  return (
+    low === KHMER_KANTRUM_PLAYLIST_NAME ||
+    low.includes('កន្ទ្រឹម') ||
+    low.includes('កន្រ្ទឹម') ||
+    low.includes('កន្ទឹ្រម') ||
+    low.includes('កន្ត្រឹម') ||
+    low.includes('កន្រ្តឹម') ||
+    low.includes('kantrum') ||
+    low.includes('kontrum')
+  );
+}
+
+export function isKhmerKantrumTrack(track) {
+  const title = cleanText(track?.title);
+  const album = cleanText(track?.album);
+  const effectiveAlbum = /^youtube\s*mp3$/i.test(album) ? '' : album;
+  const hay = `${title} ${effectiveAlbum}`.trim();
+  if (!hay) return false;
+  return KHMER_KANTRUM_REGEX.test(hay);
+}
+
 /**
  * Returns true if a track's title/album identifies a Khmer New Year or
  * traditional festive Khmer New Year dance rhythm (Romvong, Saravan, Kantrum, etc.).
@@ -254,6 +290,14 @@ export function findAutoTargetPlaylistIds(track, playlists = []) {
     const dancePl = playlists.find((p) => isKhmerDancePlaylist(p));
     if (dancePl?.id) {
       targetIds.add(dancePl.id);
+    }
+  }
+
+  // 2b. Auto-route Kantrum songs into កន្ទ្រឹម
+  if (isKhmerKantrumTrack(track)) {
+    const kantrumPl = playlists.find((p) => isKhmerKantrumPlaylist(p));
+    if (kantrumPl?.id) {
+      targetIds.add(kantrumPl.id);
     }
   }
 

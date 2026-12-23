@@ -1087,6 +1087,7 @@ const ARTIST_PORTRAITS = [
   { match: ['ម៉េង កែវពេជ្ជតា', 'ម៉េងកែវពេជ្ជតា', 'មេង កែវពេជ្ជតា', 'ម៉េង កែវពេជ្រចិន្តា', 'meng keopichenda', 'meng keo pichenda', 'meng keopichda'], src: '/images/artists/meng-keopichenda.jpg' },
   { match: ['កម្រងបទចូលឆ្នាំ', 'បទចូលឆ្នាំ', 'ចូលឆ្នាំ', 'khmer new year'], src: '/images/artists/khmer-new-year.jpg' },
   { match: ['បទញ៉ាក់', 'ញ៉ាក់', 'khmer dance', 'dance hits'], src: '/images/artists/khmer-dance.jpg' },
+  { match: ['កន្ទ្រឹម', 'កន្រ្ទឹម', 'កន្ទឹ្រម', 'កន្ត្រឹម', 'កន្រ្តឹម', 'kantrum', 'kontrum'], src: '/images/artists/kantrum.jpg' },
   { match: ['បទបរទេស', 'បរទេស', 'international', 'english hits'], src: '/images/artists/international-hits.jpg' },
 ];
 
@@ -1099,6 +1100,13 @@ const SPECIAL_PLAYLIST_PATTERNS = [
   'ញ៉ាក់',
   'khmer dance',
   'dance hits',
+  'កន្ទ្រឹម',
+  'កន្រ្ទឹម',
+  'កន្ទឹ្រម',
+  'កន្ត្រឹម',
+  'កន្រ្តឹម',
+  'kantrum',
+  'kontrum',
   'បទបរទេស',
   'បរទេស',
   'international',

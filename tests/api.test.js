@@ -1752,3 +1752,27 @@ test('App Intro Voice API supports upload, audio streaming, enable/volume toggle
   assert.equal(delJson.intro.hasAudio, false);
   assert.equal(delJson.intro.enabled, false);
 });
+
+test('Auto-playlist router routes Kantrum tracks into កន្ទ្រឹម and matching artist playlist', async () => {
+  const { findAutoTargetPlaylistIds, isKhmerKantrumTrack, isSpecialCollectionPlaylist } =
+    await import('../server/autoPlaylistRouter.js');
+
+  const playlists = [
+    { id: 'pl-ny', name: 'កម្រងបទចូលឆ្នាំ' },
+    { id: 'pl-k', name: 'កន្ទ្រឹម' },
+    { id: 'pl-a1', name: 'ខេមរៈ សិរីមន្ត' },
+    { id: 'pl-a2', name: 'ព្រាប សុវត្ថិ' },
+  ];
+  assert.equal(isSpecialCollectionPlaylist(playlists[1]), true);
+  assert.equal(isKhmerKantrumTrack({ title: 'កន្ទ្រឹមស្រុកស្រែ', artist: 'ខេមរៈ សិរីមន្ត' }), true);
+  assert.equal(isKhmerKantrumTrack({ title: 'កន្រ្ទឹមចូលឆ្នាំ', artist: 'ព្រាប សុវត្ថិ' }), true);
+  assert.equal(isKhmerKantrumTrack({ title: 'ស្នេហ៍ក្បែរផ្ទះ', artist: 'វ៉ាន់ នីឡា' }), false);
+
+  const targets = findAutoTargetPlaylistIds(
+    { title: 'កន្ទ្រឹមស្រុកស្រែ', artist: 'ខេមរៈ សិរីមន្ត' },
+    playlists
+  );
+  assert.ok(targets.includes('pl-k'), 'Should auto-route into កន្ទ្រឹម');
+  assert.ok(targets.includes('pl-a1'), 'Should auto-route into artist playlist');
+  assert.ok(!targets.includes('pl-a2'), 'Should not route to unrelated artist');
+});
