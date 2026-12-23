@@ -3557,19 +3557,11 @@ async function initAppIntroSound() {
 
   let activeIntro = readCachedIntroConfig();
   let introAudio = null;
-  let unlockPill = null;
   let unlockArmed = false;
   let playAttemptInFlight = false;
 
   const PLAY_TRIGGER_SELECTOR =
     '.track-play-area, .popular-card, #mini-play-btn, #sheet-play-btn, .artist-play-all-btn, .popular-action-btn';
-
-  const removeUnlockPill = () => {
-    if (unlockPill) {
-      unlockPill.remove();
-      unlockPill = null;
-    }
-  };
 
   const stopIntro = () => {
     try {
@@ -3578,7 +3570,6 @@ async function initAppIntroSound() {
         introAudio.currentTime = 0;
       }
     } catch {}
-    removeUnlockPill();
   };
 
   const cleanupUnlock = () => {
@@ -3588,30 +3579,12 @@ async function initAppIntroSound() {
       window.removeEventListener('click', onValidGesture, true);
       window.removeEventListener('keydown', onValidGesture, true);
     }
-    removeUnlockPill();
   };
 
   const onMusicPlay = () => {
     appIntroPlayedThisLoad = true;
     stopIntro();
     cleanupUnlock();
-  };
-
-  const showUnlockPill = () => {
-    if (unlockPill || appIntroPlayedThisLoad || player.isPlaying) return;
-    const btn = el('button', {
-      type: 'button',
-      className: 'intro-unlock-pill',
-      textContent:
-        i18n.lang === 'km'
-          ? '🎙️ ចុចអេក្រង់ ដើម្បីស្ដាប់សំឡេងស្វាគមន៍'
-          : '🎙️ Tap anywhere to hear welcome voice',
-    });
-    document.body.appendChild(btn);
-    unlockPill = btn;
-    setTimeout(() => {
-      if (unlockPill === btn) removeUnlockPill();
-    }, 10000);
   };
 
   const tryPlayNow = () => {
@@ -3646,8 +3619,7 @@ async function initAppIntroSound() {
       });
   };
 
-  // IMPORTANT: On iOS Safari / iOS PWA, ONLY `touchend`, `click`, and `keydown`
-  // count as valid user activation gestures for HTMLMediaElement.play() — NOT `touchstart`!
+  // Silent fallback only if the mobile OS blocks unmuted autoplay before the first tap.
   function onValidGesture(e) {
     if (appIntroPlayedThisLoad || player.isPlaying) {
       cleanupUnlock();
@@ -3667,7 +3639,6 @@ async function initAppIntroSound() {
     window.addEventListener('touchend', onValidGesture, { capture: true, passive: true });
     window.addEventListener('click', onValidGesture, { capture: true });
     window.addEventListener('keydown', onValidGesture, { capture: true });
-    showUnlockPill();
   };
 
   const setupAudioForIntro = (intro) => {
