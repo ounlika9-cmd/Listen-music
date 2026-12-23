@@ -1611,11 +1611,11 @@ test('Web Push notifications auto-generate VAPID keys, subscribe devices, notify
   assert.equal(unsubRes.status, 200);
 });
 
-test('Newly released tracks stay strictly at the very top even when mixArtists is enabled', async () => {
-  const { isRecentlyReleasedTrack, sortTracksByReleaseYear } = await import(
-    '../public/js/queueHelpers.js'
-  );
+test('Newly released tracks stay strictly at the very top, capped at 20 with older overflow moved to their release year', async () => {
+  const { MAX_NEW_RELEASES, getNewReleaseIdSet, isRecentlyReleasedTrack, sortTracksByReleaseYear } =
+    await import('../public/js/queueHelpers.js');
   const nowMs = Date.parse('2026-12-23T09:00:00Z');
+  assert.equal(MAX_NEW_RELEASES, 20);
 
   const tracks = [
     { id: 'old1', title: 'Old 2026 A1', artist: 'Artist A', releaseDate: '2026-04-10', createdAt: '2026-12-13T10:00:00Z' },
@@ -1640,4 +1640,40 @@ test('Newly released tracks stay strictly at the very top even when mixArtists i
   assert.equal(sorted[2].id, 'freshmp3', 'Fresh MP3 upload without old date stays in top new group');
   assert.equal(sorted[3].id, 'old4', 'Within older 2026 tracks, newest date (2026-07-01) still leads');
   assert.equal(sorted[sorted.length - 1].id, 'classic', '2017 classic remains in 2017 section');
+
+  // Verify 20-track cap: when 25 tracks are within the 30-day window (including cross-year overflow),
+  // only the 20 newest stay in New Releases and the 5 oldest automatically move to their year buckets.
+  const crossYearNow = Date.parse('2027-01-10T12:00:00Z');
+  const batch25 = [];
+  for (let i = 0; i < 25; i += 1) {
+    const dt = new Date(crossYearNow - i * 24 * 60 * 60 * 1000);
+    const isoDate = dt.toISOString().slice(0, 10);
+    batch25.push({
+      id: `n-${i + 1}`,
+      title: `Track ${i + 1}`,
+      artist: `Artist ${i + 1}`,
+      releaseDate: isoDate,
+      createdAt: dt.toISOString(),
+    });
+  }
+  const older2026 = {
+    id: 'older-2026',
+    title: 'Older 2026',
+    artist: 'Artist Z',
+    releaseDate: '2026-08-15',
+    createdAt: '2026-08-16T00:00:00Z',
+  };
+  const newSet = getNewReleaseIdSet([...batch25, older2026], { nowMs: crossYearNow });
+  assert.equal(newSet.size, 20, 'New Releases must be capped strictly at 20 tracks');
+  assert.equal(newSet.has('n-1'), true);
+  assert.equal(newSet.has('n-20'), true);
+  assert.equal(newSet.has('n-21'), false, '21st oldest recent track must overflow out of New Releases');
+  assert.equal(newSet.has('n-25'), false, '25th oldest recent track must overflow out of New Releases');
+
+  const sorted25 = sortTracksByReleaseYear([...batch25, older2026], { mixArtists: true, nowMs: crossYearNow });
+  assert.equal(sorted25[0].id, 'n-1');
+  assert.equal(sorted25[19].id, 'n-20');
+  // Overflow tracks n-21..n-25 (Dec 2026) appear right at the top of the 2026 year bucket ahead of older-2026
+  assert.equal(sorted25[20].id, 'n-21');
+  assert.equal(sorted25[25].id, 'older-2026');
 });

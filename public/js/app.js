@@ -11,9 +11,10 @@ import {
 } from './offlineStore.js';
 import { BackgroundAudioEngine } from './player.js';
 import {
+  MAX_NEW_RELEASES,
+  getNewReleaseIdSet,
   getTrackReleaseMeta,
   interleaveByArtist,
-  isRecentlyReleasedTrack,
   normalizeFilterOrder,
   parseLyrics,
   propagateRepeatedLyricEdits,
@@ -983,6 +984,9 @@ function getFilteredTracks() {
     return ranked;
   }
 
+  const nowMs = Date.now();
+  const newReleaseIds = getNewReleaseIdSet(state.tracks, { limit: MAX_NEW_RELEASES, nowMs });
+
   if (state.activeFilter === 'new') {
     if (q) {
       list = list.filter(
@@ -991,11 +995,14 @@ function getFilteredTracks() {
           (tr.artist || '').toLowerCase().includes(q)
       );
     }
-    const nowMs = Date.now();
-    const recent = list.filter((tr) => isRecentlyReleasedTrack(tr, nowMs));
+    const recent = list.filter((tr) => newReleaseIds.has(tr.id));
     const source = recent.length > 0 ? recent : list;
-    const sortedNew = sortTracksByReleaseYear(source, { mixArtists: false, nowMs });
-    const finalNew = recent.length > 0 ? sortedNew : sortedNew.slice(0, 40);
+    const sortedNew = sortTracksByReleaseYear(source, {
+      mixArtists: false,
+      newReleaseIds,
+      nowMs,
+    });
+    const finalNew = sortedNew.slice(0, MAX_NEW_RELEASES);
     state.filteredCacheKey = cacheKey;
     state.filteredCacheTracks = finalNew;
     return finalNew;
@@ -1020,7 +1027,11 @@ function getFilteredTracks() {
         (tr.artist || '').toLowerCase().includes(q)
     );
   }
-  const sorted = sortTracksByReleaseYear(list, { mixArtists: state.mixArtists });
+  const sorted = sortTracksByReleaseYear(list, {
+    mixArtists: state.mixArtists,
+    newReleaseIds,
+    nowMs,
+  });
   state.filteredCacheKey = cacheKey;
   state.filteredCacheTracks = sorted;
   return sorted;
@@ -1391,8 +1402,7 @@ function renderFilters() {
     state.activeFilter === 'artists-classic' ||
     (selectedPl && getArtistEra(selectedPl) === 'classic');
 
-  const nowMs = Date.now();
-  const newReleaseCount = state.tracks.filter((tr) => isRecentlyReleasedTrack(tr, nowMs)).length;
+  const newReleaseCount = getNewReleaseIdSet(state.tracks, { limit: MAX_NEW_RELEASES }).size;
 
   const itemMap = new Map([
     ['all', { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' }],
@@ -1851,7 +1861,7 @@ function buildTrackRowNode(track, idx, allTracks, meta) {
   const isOffline = state.offlineIds.has(track.id);
   const plays = Number(track.playCount) || 0;
   const { releaseYear } = getTrackReleaseMeta(track);
-  const isNewRelease = isRecentlyReleasedTrack(track, meta.nowMs);
+  const isNewRelease = Boolean(meta.newReleaseIds?.has(track.id));
 
   const coverImg = el('img', {
     src: getTrackCoverUrl(track),
@@ -1967,7 +1977,7 @@ function appendNextTrackBatch() {
   for (let idx = start; idx < end; idx += 1) {
     const track = tracks[idx];
     const { releaseYear } = getTrackReleaseMeta(track);
-    const isNew = isRecentlyReleasedTrack(track, meta.nowMs);
+    const isNew = Boolean(meta.newReleaseIds?.has(track.id));
     const sectionKey = isNew ? 'new' : String(releaseYear);
     if (meta.showYearSections && sectionKey !== meta.lastRenderedSection) {
       meta.lastRenderedSection = sectionKey;
@@ -2154,13 +2164,14 @@ function renderTracks() {
   }
 
   const nowMs = Date.now();
+  const newReleaseIds = getNewReleaseIdSet(state.tracks, { limit: MAX_NEW_RELEASES, nowMs });
   const yearCounts = new Map();
   let newestYear = 0;
   let newReleaseCount = 0;
   for (const tr of tracks) {
     const yr = getTrackReleaseMeta(tr).releaseYear;
     if (yr > newestYear) newestYear = yr;
-    if (isRecentlyReleasedTrack(tr, nowMs)) {
+    if (newReleaseIds.has(tr.id)) {
       newReleaseCount += 1;
     } else {
       yearCounts.set(yr, (yearCounts.get(yr) || 0) + 1);
@@ -2173,6 +2184,7 @@ function renderTracks() {
     showYearSections: !isPopularView && (newestYear > 0 || newReleaseCount > 0),
     newestYear,
     newReleaseCount,
+    newReleaseIds,
     yearCounts,
     lastRenderedSection: null,
     isPopularView,

@@ -329,6 +329,7 @@ function hasExactReleaseDate(track) {
 
 export const NEW_RELEASE_WINDOW_DAYS = 30;
 export const RECENT_UPLOAD_WINDOW_DAYS = 7;
+export const MAX_NEW_RELEASES = 20;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 /**
@@ -367,6 +368,30 @@ export function isRecentlyReleasedTrack(track, nowMs = Date.now()) {
   }
 
   return false;
+}
+
+/**
+ * Returns a Set of track IDs for the top `limit` (default 20) newest recent releases.
+ * Any recent release older than the top `limit` automatically overflows into its year section.
+ */
+export function getNewReleaseIdSet(
+  tracks,
+  { limit = MAX_NEW_RELEASES, nowMs = Date.now() } = {}
+) {
+  if (!Array.isArray(tracks) || tracks.length === 0) return new Set();
+  const maxCount = Number.isFinite(limit) && limit >= 0 ? Math.floor(limit) : MAX_NEW_RELEASES;
+  if (maxCount === 0) return new Set();
+
+  const recent = [];
+  for (const track of tracks) {
+    if (!track?.id) continue;
+    if (isRecentlyReleasedTrack(track, nowMs)) {
+      const meta = getTrackReleaseMeta(track);
+      recent.push({ track, releaseDate: meta.releaseDate });
+    }
+  }
+  recent.sort(compareTrackRecency);
+  return new Set(recent.slice(0, maxCount).map((item) => item.track.id));
 }
 
 /**
@@ -409,25 +434,38 @@ function compareTrackRecency(a, b) {
 }
 
 /**
- * Sorts newly released tracks strictly at the very top (newest date / added first),
- * followed by remaining tracks grouped newest release year first (2026 -> 2025 -> ...).
+ * Sorts up to `maxNewReleases` (default 20) newly released tracks strictly at the very top
+ * (newest date / added first). Any older recent tracks beyond the cap automatically fall
+ * back into their release year bucket (2026 -> 2025 -> ...).
  * When `mixArtists` is true, interleaves artists while preserving recency inside each year
  * so newer songs are never buried behind prolific artists.
  */
 export function sortTracksByReleaseYear(
   tracks,
-  { mixArtists = false, prioritizeNewReleases = true, nowMs = Date.now() } = {}
+  {
+    mixArtists = false,
+    prioritizeNewReleases = true,
+    maxNewReleases = MAX_NEW_RELEASES,
+    newReleaseIds = null,
+    nowMs = Date.now(),
+  } = {}
 ) {
   if (!Array.isArray(tracks) || tracks.length <= 1) {
     return Array.isArray(tracks) ? [...tracks] : [];
   }
+
+  const allowedNewIds = prioritizeNewReleases
+    ? newReleaseIds instanceof Set
+      ? newReleaseIds
+      : getNewReleaseIdSet(tracks, { limit: maxNewReleases, nowMs })
+    : null;
 
   const justReleased = [];
   const byYear = new Map();
 
   for (const track of tracks) {
     const meta = getTrackReleaseMeta(track);
-    if (prioritizeNewReleases && isRecentlyReleasedTrack(track, nowMs)) {
+    if (allowedNewIds && track?.id && allowedNewIds.has(track.id)) {
       justReleased.push({ track, releaseDate: meta.releaseDate });
       continue;
     }
