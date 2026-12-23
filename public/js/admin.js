@@ -1527,11 +1527,11 @@ function renderIntroState() {
   if (els.introToggleBtn) {
     els.introToggleBtn.textContent = info.enabled
       ? km
-        ? '🔇 បិទបណ្ដោះអាសន្ន'
-        : '🔇 Pause'
+        ? '🟢 កំពុងបើក (ចុចដើម្បីបិទ)'
+        : '🟢 ON (Tap to Pause)'
       : km
-        ? '🔊 បើកដំណើរការវិញ'
-        : '🔊 Enable';
+        ? '⚪ បានបិទ (ចុចដើម្បីបើក)'
+        : '⚪ OFF (Tap to Enable)';
   }
   const volPct = Math.round((Number(info.volume) || 0.85) * 100);
   if (els.introVolume) els.introVolume.value = String(volPct);

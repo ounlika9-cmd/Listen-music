@@ -3516,7 +3516,37 @@ function handleNotificationDeepLink({ trackId = null, playlistId = null } = {}) 
   }
 }
 
+const INTRO_CACHE_KEY = 'sorasound_intro_cache';
 let appIntroPlayedThisLoad = false;
+
+function readCachedIntroConfig() {
+  try {
+    const raw = localStorage.getItem(INTRO_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveCachedIntroConfig(intro) {
+  try {
+    if (!intro || !intro.enabled || !intro.hasAudio || !intro.audioUrl) {
+      localStorage.removeItem(INTRO_CACHE_KEY);
+      return;
+    }
+    localStorage.setItem(INTRO_CACHE_KEY, JSON.stringify(intro));
+  } catch {}
+}
+
+function resolveIntroAudioSrc(intro) {
+  if (!intro) return '';
+  if (intro.directUrl) {
+    return `${intro.directUrl}${intro.directUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(intro.updatedAt || '1')}`;
+  }
+  return intro.audioUrl || '';
+}
 
 async function initAppIntroSound() {
   if (appIntroPlayedThisLoad) return;
@@ -3525,65 +3555,135 @@ async function initAppIntroSound() {
     if (params.get('play')) return; // Skip intro when deep-linking straight to play a song
   } catch {}
 
-  if (navigator.onLine === false) return;
+  let activeIntro = readCachedIntroConfig();
+  let introAudio = null;
+  let unlockPill = null;
+  let unlockArmed = false;
+  let playAttemptInFlight = false;
 
-  try {
-    const res = await fetch('/api/intro', { cache: 'no-store' });
-    if (!res.ok) return;
-    const data = await res.json().catch(() => null);
-    const intro = data?.intro;
-    if (!intro?.enabled || !intro?.hasAudio || !intro?.audioUrl) return;
-    if (player.isPlaying) return;
+  const PLAY_TRIGGER_SELECTOR =
+    '.track-play-area, .popular-card, #mini-play-btn, #sheet-play-btn, .artist-play-all-btn, .popular-action-btn';
 
-    const src = intro.directUrl
-      ? `${intro.directUrl}${intro.directUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(intro.updatedAt || '1')}`
-      : intro.audioUrl;
+  const removeUnlockPill = () => {
+    if (unlockPill) {
+      unlockPill.remove();
+      unlockPill = null;
+    }
+  };
 
-    const introAudio = new Audio(src);
-    introAudio.preload = 'auto';
-    introAudio.playsInline = true;
-    introAudio.volume = Math.max(0.1, Math.min(1, Number(intro.volume) || 0.85));
-
-    const stopIntro = () => {
-      try {
+  const stopIntro = () => {
+    try {
+      if (introAudio) {
         introAudio.pause();
         introAudio.currentTime = 0;
-      } catch {}
-    };
-
-    // Never talk over a song if the user starts playing music
-    const onMusicPlay = () => {
-      appIntroPlayedThisLoad = true;
-      stopIntro();
-      cleanupUnlock();
-    };
-    player.audio?.addEventListener('play', onMusicPlay, { once: true });
-
-    let unlockArmed = false;
-    const PLAY_TRIGGER_SELECTOR =
-      '.track-play-area, .popular-card, #mini-play-btn, #sheet-play-btn, .artist-play-all-btn, .popular-action-btn';
-
-    const onFirstGesture = (e) => {
-      cleanupUnlock();
-      if (appIntroPlayedThisLoad || player.isPlaying) return;
-      if (e?.target?.closest?.(PLAY_TRIGGER_SELECTOR)) {
-        appIntroPlayedThisLoad = true;
-        return;
       }
-      appIntroPlayedThisLoad = true;
-      introAudio.play().catch(() => {});
-    };
+    } catch {}
+    removeUnlockPill();
+  };
 
-    const cleanupUnlock = () => {
-      if (!unlockArmed) return;
+  const cleanupUnlock = () => {
+    if (unlockArmed) {
       unlockArmed = false;
-      window.removeEventListener('pointerdown', onFirstGesture, true);
-      window.removeEventListener('touchstart', onFirstGesture, true);
-      window.removeEventListener('click', onFirstGesture, true);
-      window.removeEventListener('keydown', onFirstGesture, true);
-    };
+      window.removeEventListener('touchend', onValidGesture, true);
+      window.removeEventListener('click', onValidGesture, true);
+      window.removeEventListener('keydown', onValidGesture, true);
+    }
+    removeUnlockPill();
+  };
 
-    introAudio.addEventListener(
+  const onMusicPlay = () => {
+    appIntroPlayedThisLoad = true;
+    stopIntro();
+    cleanupUnlock();
+  };
+
+  const showUnlockPill = () => {
+    if (unlockPill || appIntroPlayedThisLoad || player.isPlaying) return;
+    const btn = el('button', {
+      type: 'button',
+      className: 'intro-unlock-pill',
+      textContent:
+        i18n.lang === 'km'
+          ? '🎙️ ចុចអេក្រង់ ដើម្បីស្ដាប់សំឡេងស្វាគមន៍'
+          : '🎙️ Tap anywhere to hear welcome voice',
+    });
+    document.body.appendChild(btn);
+    unlockPill = btn;
+    setTimeout(() => {
+      if (unlockPill === btn) removeUnlockPill();
+    }, 10000);
+  };
+
+  const tryPlayNow = () => {
+    if (!introAudio || appIntroPlayedThisLoad || player.isPlaying || playAttemptInFlight) {
+      return Promise.resolve(false);
+    }
+    playAttemptInFlight = true;
+    introAudio.muted = false;
+    let p;
+    try {
+      p = introAudio.play();
+    } catch {
+      playAttemptInFlight = false;
+      return Promise.resolve(false);
+    }
+    if (!p || typeof p.then !== 'function') {
+      playAttemptInFlight = false;
+      appIntroPlayedThisLoad = true;
+      cleanupUnlock();
+      return Promise.resolve(true);
+    }
+    return p
+      .then(() => {
+        playAttemptInFlight = false;
+        appIntroPlayedThisLoad = true;
+        cleanupUnlock();
+        return true;
+      })
+      .catch(() => {
+        playAttemptInFlight = false;
+        return false;
+      });
+  };
+
+  // IMPORTANT: On iOS Safari / iOS PWA, ONLY `touchend`, `click`, and `keydown`
+  // count as valid user activation gestures for HTMLMediaElement.play() — NOT `touchstart`!
+  function onValidGesture(e) {
+    if (appIntroPlayedThisLoad || player.isPlaying) {
+      cleanupUnlock();
+      return;
+    }
+    if (e?.target?.closest?.(PLAY_TRIGGER_SELECTOR)) {
+      appIntroPlayedThisLoad = true;
+      cleanupUnlock();
+      return;
+    }
+    tryPlayNow();
+  }
+
+  const armGestureUnlock = () => {
+    if (unlockArmed || appIntroPlayedThisLoad || player.isPlaying) return;
+    unlockArmed = true;
+    window.addEventListener('touchend', onValidGesture, { capture: true, passive: true });
+    window.addEventListener('click', onValidGesture, { capture: true });
+    window.addEventListener('keydown', onValidGesture, { capture: true });
+    showUnlockPill();
+  };
+
+  const setupAudioForIntro = (intro) => {
+    const src = resolveIntroAudioSrc(intro);
+    if (!src) return;
+    if (introAudio && introAudio.dataset?.introSrc === src) {
+      introAudio.volume = Math.max(0.1, Math.min(1, Number(intro.volume) || 0.85));
+      return;
+    }
+    if (introAudio) stopIntro();
+    const audio = new Audio(src);
+    audio.dataset.introSrc = src;
+    audio.preload = 'auto';
+    audio.playsInline = true;
+    audio.volume = Math.max(0.1, Math.min(1, Number(intro.volume) || 0.85));
+    audio.addEventListener(
       'ended',
       () => {
         player.audio?.removeEventListener('play', onMusicPlay);
@@ -3591,20 +3691,44 @@ async function initAppIntroSound() {
       },
       { once: true }
     );
-
     try {
-      await introAudio.play();
-      appIntroPlayedThisLoad = true;
-    } catch {
-      // Mobile browsers (iOS Safari / Android Chrome) block autoplay before the first tap.
-      // Arm a one-time gesture listener so the intro voice plays smoothly on the first touch.
-      if (!appIntroPlayedThisLoad && !player.isPlaying) {
-        unlockArmed = true;
-        window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
-        window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
-        window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
-        window.addEventListener('keydown', onFirstGesture, { capture: true });
+      audio.load();
+    } catch {}
+    introAudio = audio;
+    player.audio?.addEventListener('play', onMusicPlay, { once: true });
+  };
+
+  // 1) If cached from previous open, prepare & attempt immediate playback at 0ms
+  if (activeIntro?.enabled && activeIntro?.hasAudio && !player.isPlaying) {
+    setupAudioForIntro(activeIntro);
+    const played = await tryPlayNow();
+    if (!played && !appIntroPlayedThisLoad && !player.isPlaying) {
+      armGestureUnlock();
+    }
+  }
+
+  // 2) Always fetch fresh config from server so updates/toggles apply right away
+  if (navigator.onLine === false) return;
+  try {
+    const res = await fetch('/api/intro', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    const fresh = data?.intro || null;
+    saveCachedIntroConfig(fresh);
+
+    if (!fresh?.enabled || !fresh?.hasAudio || !fresh?.audioUrl) {
+      if (!appIntroPlayedThisLoad) {
+        stopIntro();
+        cleanupUnlock();
       }
+      return;
+    }
+
+    if (appIntroPlayedThisLoad || player.isPlaying) return;
+    setupAudioForIntro(fresh);
+    const played = await tryPlayNow();
+    if (!played && !appIntroPlayedThisLoad && !player.isPlaying) {
+      armGestureUnlock();
     }
   } catch {
     // Intro voice is optional; fail silently
