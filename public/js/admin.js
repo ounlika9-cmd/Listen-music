@@ -662,8 +662,34 @@ async function handlePreviewUrl() {
 }
 
 async function startConversion({ url, title, artist, duration, thumbnail }) {
+  const targetPlaylistId = els.convertPlaylistSelect?.value || '';
+  const tempId = `cloud-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  const isCloudInline = Boolean(state.health?.converterCloudBuiltIn);
+  let progressTick = null;
+
+  if (isCloudInline) {
+    state.jobs.set(tempId, {
+      id: tempId,
+      url,
+      status: 'running',
+      stage: 'downloading',
+      percent: 18,
+      message: i18n.lang === 'km' ? 'កំពុងទាញយក និងបំប្លែងលើ Cloud...' : 'Converting on Cloud...',
+      track: title ? { title } : null,
+      targetPlaylistId,
+    });
+    renderJobs();
+    progressTick = setInterval(() => {
+      const cur = state.jobs.get(tempId);
+      if (!cur || cur.status !== 'running') return;
+      cur.percent = Math.min(92, (cur.percent || 18) + 6);
+      if (cur.percent >= 72) cur.stage = 'uploading';
+      else if (cur.percent >= 50) cur.stage = 'converting';
+      renderJobs();
+    }, 1500);
+  }
+
   try {
-    const targetPlaylistId = els.convertPlaylistSelect?.value || '';
     const payload = {
       url,
       bitrate: state.selectedBitrate,
@@ -671,15 +697,55 @@ async function startConversion({ url, title, artist, duration, thumbnail }) {
       ...(artist ? { artist } : {}),
       ...(duration ? { duration } : {}),
       ...(thumbnail ? { thumbnail } : {}),
+      ...(targetPlaylistId ? { playlistId: targetPlaylistId } : {}),
     };
     const { job } = await apiJson('/api/youtube/convert', {
       method: 'POST',
       body: JSON.stringify(payload),
     });
+    if (progressTick) {
+      clearInterval(progressTick);
+      progressTick = null;
+    }
+    state.jobs.delete(tempId);
     state.jobs.set(job.id, { ...job, targetPlaylistId });
     renderJobs();
-    subscribeToJob(job.id, targetPlaylistId);
+
+    if (job.status === 'completed') {
+      if (!handledJobs.has(job.id)) {
+        handledJobs.add(job.id);
+        if (targetPlaylistId && job.track?.id && !isCloudInline) {
+          await apiJson(`/api/playlists/${encodeURIComponent(targetPlaylistId)}`, {
+            method: 'PATCH',
+            body: JSON.stringify({ addTrackId: job.track.id }),
+          }).catch(() => {});
+        }
+        showToast(t('toastConverted'));
+        await refreshLibrary();
+      }
+      return;
+    }
+
+    if (job.status !== 'failed') {
+      subscribeToJob(job.id, targetPlaylistId);
+    }
   } catch (err) {
+    if (progressTick) {
+      clearInterval(progressTick);
+      progressTick = null;
+    }
+    if (state.jobs.has(tempId)) {
+      state.jobs.set(tempId, {
+        id: tempId,
+        url,
+        status: 'failed',
+        stage: 'failed',
+        percent: 0,
+        error: err.message || t('toastInvalidUrl'),
+        track: title ? { title } : null,
+      });
+      renderJobs();
+    }
     showToast(err.message || t('toastInvalidUrl'));
   }
 }
@@ -1118,7 +1184,11 @@ function renderStatus() {
       },
       {
         label: 'YouTube Converter',
-        val: h?.converterSupported
+        val: h?.converterCloudBuiltIn
+          ? km
+            ? 'Cloud 24/7 ✓ (មិនបាច់បើក PC)'
+            : 'Cloud 24/7 ✓ (Serverless)'
+          : h?.converterSupported
           ? km
             ? 'រួចរាល់ ✓'
             : 'Ready ✓'

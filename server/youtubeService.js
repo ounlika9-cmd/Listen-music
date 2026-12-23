@@ -1,12 +1,113 @@
 import { execFile, spawn } from 'node:child_process';
 import crypto from 'node:crypto';
+import fsSync from 'node:fs';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { promisify } from 'node:util';
-import { AUDIO_DIR, COVERS_DIR, IS_VERCEL, ensureStorageDirs, resolveBinary } from './config.js';
+import zlib from 'node:zlib';
+import {
+  AUDIO_DIR,
+  COVERS_DIR,
+  ensureStorageDirs,
+  isVercelRuntime,
+  resolveBinary,
+} from './config.js';
 import { canWriteSupabase, uploadToSupabaseStorage } from './supabaseClient.js';
 
 const execFileAsync = promisify(execFile);
+const CLOUD_BIN_DIR = path.join(os.tmpdir(), 'sorasound-bin');
+const CLOUD_YTDLP_PATH = path.join(CLOUD_BIN_DIR, 'yt-dlp');
+const CLOUD_FFMPEG_PATH = path.join(CLOUD_BIN_DIR, 'ffmpeg');
+const CLOUD_COOKIES_PATH = path.join(CLOUD_BIN_DIR, 'yt-cookies.txt');
+
+let ytdlpDownloadPromise = null;
+let ffmpegDownloadPromise = null;
+let writtenCookiesSig = '';
+
+export function isCloudConverterEnabled() {
+  if (process.env.SORASOUND_DISABLE_CLOUD_CONVERTER === '1') return false;
+  return isVercelRuntime() && process.platform === 'linux';
+}
+
+async function downloadFileBuffer(url, timeoutMs = 45000) {
+  const res = await fetch(url, {
+    redirect: 'follow',
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: { 'User-Agent': 'SoraSound/1.0' },
+  });
+  if (!res.ok) {
+    throw new Error(`Failed to download ${url} (HTTP ${res.status})`);
+  }
+  return Buffer.from(await res.arrayBuffer());
+}
+
+async function ensureCloudYtDlp() {
+  if (fsSync.existsSync(CLOUD_YTDLP_PATH)) return CLOUD_YTDLP_PATH;
+  if (ytdlpDownloadPromise) return ytdlpDownloadPromise;
+
+  ytdlpDownloadPromise = (async () => {
+    await fs.mkdir(CLOUD_BIN_DIR, { recursive: true });
+    const binName = process.arch === 'arm64' ? 'yt-dlp_linux_aarch64' : 'yt-dlp_linux';
+    const url = `https://github.com/yt-dlp/yt-dlp/releases/latest/download/${binName}`;
+    const buf = await downloadFileBuffer(url, 60000);
+    const tmp = `${CLOUD_YTDLP_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.writeFile(tmp, buf);
+    await fs.chmod(tmp, 0o755);
+    await fs.rename(tmp, CLOUD_YTDLP_PATH);
+    return CLOUD_YTDLP_PATH;
+  })().finally(() => {
+    ytdlpDownloadPromise = null;
+  });
+
+  return ytdlpDownloadPromise;
+}
+
+async function ensureCloudFfmpeg() {
+  if (fsSync.existsSync(CLOUD_FFMPEG_PATH)) return CLOUD_FFMPEG_PATH;
+  if (ffmpegDownloadPromise) return ffmpegDownloadPromise;
+
+  ffmpegDownloadPromise = (async () => {
+    await fs.mkdir(CLOUD_BIN_DIR, { recursive: true });
+    const archTag = process.arch === 'arm64' ? 'arm64' : 'x64';
+    const url = `https://github.com/eugeneware/ffmpeg-static/releases/download/b6.1.1/ffmpeg-linux-${archTag}.gz`;
+    const gz = await downloadFileBuffer(url, 60000);
+    const raw = zlib.gunzipSync(gz);
+    const tmp = `${CLOUD_FFMPEG_PATH}.${crypto.randomBytes(4).toString('hex')}.tmp`;
+    await fs.writeFile(tmp, raw);
+    await fs.chmod(tmp, 0o755);
+    await fs.rename(tmp, CLOUD_FFMPEG_PATH);
+    return CLOUD_FFMPEG_PATH;
+  })().finally(() => {
+    ffmpegDownloadPromise = null;
+  });
+
+  return ffmpegDownloadPromise;
+}
+
+async function ensureCookiesFile() {
+  const b64 = String(process.env.YTDLP_COOKIES_B64 || '').trim();
+  if (!b64) return null;
+  if (writtenCookiesSig === b64 && fsSync.existsSync(CLOUD_COOKIES_PATH)) {
+    return CLOUD_COOKIES_PATH;
+  }
+  await fs.mkdir(CLOUD_BIN_DIR, { recursive: true });
+  const text = Buffer.from(b64, 'base64').toString('utf8');
+  await fs.writeFile(CLOUD_COOKIES_PATH, text, { encoding: 'utf8', mode: 0o600 });
+  writtenCookiesSig = b64;
+  return CLOUD_COOKIES_PATH;
+}
+
+export async function ensureConverterBinaries({ needFfmpeg = true } = {}) {
+  await ensureCookiesFile().catch(() => null);
+  if (!isCloudConverterEnabled()) {
+    return getToolPaths();
+  }
+  const tasks = [ensureCloudYtDlp()];
+  if (needFfmpeg) tasks.push(ensureCloudFfmpeg());
+  await Promise.all(tasks);
+  return getToolPaths();
+}
 
 const ALLOWED_YT_HOSTS = new Set([
   'youtube.com',
@@ -95,18 +196,23 @@ export function normalizeYouTubeUrl(rawUrl) {
 }
 
 export function getToolPaths() {
-  const ytdlp = resolveBinary('yt-dlp');
-  const ffmpeg = resolveBinary('ffmpeg');
+  const ytdlp = fsSync.existsSync(CLOUD_YTDLP_PATH) ? CLOUD_YTDLP_PATH : resolveBinary('yt-dlp');
+  const ffmpeg = fsSync.existsSync(CLOUD_FFMPEG_PATH) ? CLOUD_FFMPEG_PATH : resolveBinary('ffmpeg');
   const ffprobe = resolveBinary('ffprobe');
   return { ytdlp, ffmpeg, ffprobe };
 }
 
 export async function checkToolStatus() {
-  if (IS_VERCEL) {
+  if (isVercelRuntime()) {
+    const cloudReady = isCloudConverterEnabled();
     return {
-      ytdlp: { available: false, path: 'yt-dlp', error: 'Unavailable on Vercel serverless' },
-      ffmpeg: { available: false, path: 'ffmpeg', error: 'Unavailable on Vercel serverless' },
-      ffprobe: { available: false, path: 'ffprobe', error: 'Unavailable on Vercel serverless' },
+      ytdlp: cloudReady
+        ? { available: true, path: CLOUD_YTDLP_PATH, version: 'Cloud 24/7 (auto)' }
+        : { available: false, path: 'yt-dlp', error: 'Unavailable on Vercel serverless' },
+      ffmpeg: cloudReady
+        ? { available: true, path: CLOUD_FFMPEG_PATH, version: 'Cloud 24/7 (auto)' }
+        : { available: false, path: 'ffmpeg', error: 'Unavailable on Vercel serverless' },
+      ffprobe: { available: false, path: 'ffprobe', error: 'Uses ffmpeg duration parser on Vercel' },
       node: { available: true, version: process.version, path: process.execPath },
     };
   }
@@ -155,6 +261,9 @@ function buildBaseYtDlpArgs() {
   ];
   if (path.isAbsolute(ffmpeg)) {
     args.push('--ffmpeg-location', path.dirname(ffmpeg));
+  }
+  if (process.env.YTDLP_COOKIES_B64 && fsSync.existsSync(CLOUD_COOKIES_PATH)) {
+    args.push('--cookies', CLOUD_COOKIES_PATH);
   }
   return args;
 }
@@ -235,7 +344,7 @@ export async function fetchVideoInfo(rawUrl) {
     return cached;
   }
 
-  const { ytdlp } = getToolPaths();
+  const { ytdlp } = await ensureConverterBinaries({ needFfmpeg: false });
   const args = [
     ...buildBaseYtDlpArgs(),
     '--dump-single-json',
@@ -279,13 +388,16 @@ export async function searchYouTube(query, limit = 6) {
     return cached;
   }
 
-  const { ytdlp } = getToolPaths();
+  const { ytdlp } = await ensureConverterBinaries({ needFfmpeg: false });
   const args = [
     '--no-warnings',
     '--flat-playlist',
     '--dump-single-json',
     '--js-runtimes',
     `node:${process.execPath}`,
+    ...(process.env.YTDLP_COOKIES_B64 && fsSync.existsSync(CLOUD_COOKIES_PATH)
+      ? ['--cookies', CLOUD_COOKIES_PATH]
+      : []),
     `ytsearch${boundedLimit}:${cleanQuery}`,
   ];
 
@@ -319,7 +431,7 @@ export async function searchYouTube(query, limit = 6) {
 }
 
 export async function probeAudioDuration(filePath) {
-  const { ffprobe } = getToolPaths();
+  const { ffprobe, ffmpeg } = getToolPaths();
   try {
     const { stdout } = await execFileAsync(
       ffprobe,
@@ -335,10 +447,22 @@ export async function probeAudioDuration(filePath) {
       { timeout: 10000 }
     );
     const val = Number(stdout.trim());
-    return Number.isFinite(val) && val > 0 ? Math.round(val) : 0;
+    if (Number.isFinite(val) && val > 0) return Math.round(val);
   } catch {
-    return 0;
+    // Fall back to parsing duration via ffmpeg stderr (used on Vercel where ffprobe is omitted)
   }
+
+  try {
+    await execFileAsync(ffmpeg, ['-i', filePath], { timeout: 10000 });
+  } catch (err) {
+    const stderr = String(err?.stderr || '');
+    const m = stderr.match(/Duration:\s*(\d{2}):(\d{2}):(\d{2}(?:\.\d+)?)/);
+    if (m) {
+      const secs = Number(m[1]) * 3600 + Number(m[2]) * 60 + Number(m[3]);
+      if (Number.isFinite(secs) && secs > 0) return Math.round(secs);
+    }
+  }
+  return 0;
 }
 
 export async function convertYouTubeToMp3({
@@ -393,7 +517,8 @@ export async function convertYouTubeToMp3({
   const finalTitle = cleanTitle || info.title;
   const finalArtist = cleanArtist || info.artist;
 
-  const { ytdlp } = getToolPaths();
+  onProgress({ stage: 'queued', percent: 3, message: 'Preparing cloud converter...' });
+  const { ytdlp } = await ensureConverterBinaries({ needFfmpeg: true });
   const args = useM4a
     ? [
         ...buildBaseYtDlpArgs(),

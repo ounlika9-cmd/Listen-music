@@ -19,6 +19,44 @@ services:
         sync: false
       - key: SUPABASE_STORAGE_2_BUCKET
         value: music
+      - key: SUPABASE_STORAGE_3_URL
+        sync: false
+      - key: SUPABASE_STORAGE_3_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_3_BUCKET
+        value: music
+      - key: SUPABASE_STORAGE_4_URL
+        sync: false
+      - key: SUPABASE_STORAGE_4_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_4_BUCKET
+        value: music
+      - key: SUPABASE_STORAGE_5_URL
+        sync: false
+      - key: SUPABASE_STORAGE_5_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_5_BUCKET
+        value: music
+      - key: SUPABASE_STORAGE_6_URL
+        sync: false
+      - key: SUPABASE_STORAGE_6_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_6_BUCKET
+        value: music
+      - key: SUPABASE_STORAGE_7_URL
+        sync: false
+      - key: SUPABASE_STORAGE_7_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_7_BUCKET
+        value: music
+      - key: SUPABASE_STORAGE_8_URL
+        sync: false
+      - key: SUPABASE_STORAGE_8_SECRET_KEY
+        sync: false
+      - key: SUPABASE_STORAGE_8_BUCKET
+        value: music
+      - key: YTDLP_COOKIES_B64
+        sync: false
       - key: APP_PASSCODE
         sync: false
       - key: GEMINI_API_KEY

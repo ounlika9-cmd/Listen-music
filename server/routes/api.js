@@ -42,7 +42,9 @@ import {
 } from '../supabaseClient.js';
 import {
   checkToolStatus,
+  convertYouTubeToMp3,
   fetchVideoInfo,
+  isCloudConverterEnabled,
   normalizeYouTubeUrl,
   probeAudioDuration,
   searchYouTube,
@@ -168,17 +170,29 @@ function buildRemoteHeaders(req, includeJson = false) {
   return headers;
 }
 
-async function proxyConverterJson(req, res, remotePath, { method = 'GET', body, timeoutMs = 30000 } = {}) {
+async function proxyConverterJson(
+  req,
+  res,
+  remotePath,
+  { method = 'GET', body, timeoutMs = 30000, allowCloudFallback = false } = {}
+) {
   const baseUrl = getProxyConverterBase(req);
   if (!baseUrl) return false;
+
+  const effectiveTimeout = allowCloudFallback && isCloudConverterEnabled()
+    ? Math.min(timeoutMs, 6000)
+    : timeoutMs;
 
   try {
     const upstream = await fetch(`${baseUrl}${remotePath}`, {
       method,
       headers: buildRemoteHeaders(req, body !== undefined),
       ...(body !== undefined ? { body: JSON.stringify(body) } : {}),
-      signal: AbortSignal.timeout(timeoutMs),
+      signal: AbortSignal.timeout(effectiveTimeout),
     });
+    if (allowCloudFallback && isCloudConverterEnabled() && upstream.status >= 502) {
+      return false;
+    }
     const text = await upstream.text();
     let payload = {};
     if (text) {
@@ -189,14 +203,18 @@ async function proxyConverterJson(req, res, remotePath, { method = 'GET', body, 
       }
     }
     res.status(upstream.status).json(payload);
+    return true;
   } catch (err) {
+    if (allowCloudFallback && isCloudConverterEnabled()) {
+      return false;
+    }
     res.status(502).json({
       error: err?.name === 'TimeoutError'
         ? 'Remote converter server timed out. Please try again in a moment.'
         : 'Remote converter server is unreachable.',
     });
+    return true;
   }
-  return true;
 }
 
 export function createApiRouter() {
@@ -254,7 +272,9 @@ export function createApiRouter() {
     const proxyBase = getProxyConverterBase(req);
     const localTools = await checkToolStatus();
     let tools = localTools;
-    let converterSupported = !vercel && localTools.ytdlp.available && localTools.ffmpeg.available;
+    let converterCloudBuiltIn = vercel && isCloudConverterEnabled();
+    let converterSupported =
+      (!vercel && localTools.ytdlp.available && localTools.ffmpeg.available) || converterCloudBuiltIn;
     let converterRemote = false;
     let converterRemoteReachable = false;
 
@@ -263,7 +283,7 @@ export function createApiRouter() {
       try {
         const upstream = await fetch(`${proxyBase}/api/health`, {
           headers: buildRemoteHeaders(req),
-          signal: AbortSignal.timeout(4000),
+          signal: AbortSignal.timeout(3500),
         });
         if (upstream.ok) {
           const remote = await upstream.json().catch(() => null);
@@ -271,6 +291,7 @@ export function createApiRouter() {
             tools = remote.tools;
           }
           converterRemoteReachable = true;
+          converterCloudBuiltIn = false;
           converterSupported = Boolean(
             remote?.converterSupported ?? (tools.ytdlp?.available && tools.ffmpeg?.available)
           );
@@ -344,6 +365,7 @@ export function createApiRouter() {
       port: PORT,
       vercel,
       converterSupported,
+      converterCloudBuiltIn,
       converterRemote,
       converterRemoteReachable,
       passcodeRequired: Boolean(getAppPasscode()),
@@ -841,11 +863,18 @@ export function createApiRouter() {
   });
 
   router.post('/youtube/info', async (req, res) => {
-    if (await proxyConverterJson(req, res, '/api/youtube/info', { method: 'POST', body: req.body || {}, timeoutMs: 25000 })) {
+    if (
+      await proxyConverterJson(req, res, '/api/youtube/info', {
+        method: 'POST',
+        body: req.body || {},
+        timeoutMs: 25000,
+        allowCloudFallback: true,
+      })
+    ) {
       return;
     }
 
-    if (isVercelRuntime()) {
+    if (isVercelRuntime() && !isCloudConverterEnabled()) {
       res.status(501).json({
         error: 'YouTube converter requires CONVERTER_API_URL (Docker/Render) or local PC server.',
       });
@@ -872,12 +901,13 @@ export function createApiRouter() {
       await proxyConverterJson(req, res, `/api/youtube/search?q=${encodeURIComponent(q)}`, {
         method: 'GET',
         timeoutMs: 20000,
+        allowCloudFallback: true,
       })
     ) {
       return;
     }
 
-    if (isVercelRuntime()) {
+    if (isVercelRuntime() && !isCloudConverterEnabled()) {
       res.status(501).json({
         error: 'YouTube search requires CONVERTER_API_URL (Docker/Render) or local PC server.',
       });
@@ -897,21 +927,80 @@ export function createApiRouter() {
   });
 
   router.post('/youtube/convert', requireWritePasscode, async (req, res) => {
-    if (await proxyConverterJson(req, res, '/api/youtube/convert', { method: 'POST', body: req.body || {}, timeoutMs: 25000 })) {
+    if (
+      await proxyConverterJson(req, res, '/api/youtube/convert', {
+        method: 'POST',
+        body: req.body || {},
+        timeoutMs: 25000,
+        allowCloudFallback: true,
+      })
+    ) {
+      return;
+    }
+
+    const { url, title, artist, duration, thumbnail, bitrate, playlistId } = req.body || {};
+    const normalized = normalizeYouTubeUrl(url);
+    if (!normalized) {
+      res.status(400).json({ error: 'Please provide a valid YouTube video URL.' });
       return;
     }
 
     if (isVercelRuntime()) {
-      res.status(501).json({
-        error: 'YouTube converter requires CONVERTER_API_URL (Docker/Render/Cloudflare Tunnel) or PC server.',
-      });
-      return;
-    }
+      if (!isCloudConverterEnabled()) {
+        res.status(501).json({
+          error: 'YouTube converter requires CONVERTER_API_URL (Docker/Render/Cloudflare Tunnel) or PC server.',
+        });
+        return;
+      }
 
-    const { url, title, artist, duration, thumbnail, bitrate } = req.body || {};
-    const normalized = normalizeYouTubeUrl(url);
-    if (!normalized) {
-      res.status(400).json({ error: 'Please provide a valid YouTube video URL.' });
+      // Stateless inline conversion on Vercel Cloud (works 24/7 even when PC is turned off)
+      const jobId = crypto.randomUUID();
+      try {
+        const track = await convertYouTubeToMp3({
+          url: normalized.url,
+          title,
+          artist,
+          duration,
+          thumbnail,
+          bitrate: Number(bitrate) || 64,
+        });
+        const saved = await addTrack(track);
+        let linkedPlaylistName = '';
+        if (playlistId) {
+          const pl = await updatePlaylist(String(playlistId), { addTrackId: saved.id }).catch(() => null);
+          linkedPlaylistName = pl?.name || '';
+        }
+        await notifyNewTracks([saved], { playlistName: linkedPlaylistName }).catch(() => {});
+        res.status(200).json({
+          job: {
+            id: jobId,
+            url: normalized.url,
+            status: 'completed',
+            stage: 'completed',
+            percent: 100,
+            message: 'Conversion completed',
+            track: saved,
+            error: null,
+            createdAt: new Date().toISOString(),
+          },
+        });
+      } catch (err) {
+        const msg = err?.message || 'Cloud conversion failed.';
+        res.status(422).json({
+          error: msg,
+          job: {
+            id: jobId,
+            url: normalized.url,
+            status: 'failed',
+            stage: 'failed',
+            percent: 0,
+            message: msg,
+            track: null,
+            error: msg,
+            createdAt: new Date().toISOString(),
+          },
+        });
+      }
       return;
     }
 

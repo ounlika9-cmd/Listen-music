@@ -1776,3 +1776,22 @@ test('Auto-playlist router routes Kantrum tracks into កន្ទ្រឹម a
   assert.ok(targets.includes('pl-a1'), 'Should auto-route into artist playlist');
   assert.ok(!targets.includes('pl-a2'), 'Should not route to unrelated artist');
 });
+
+test('Cloud converter detection respects VERCEL + Linux runtime and falls back cleanly on Windows tests', async () => {
+  const { isCloudConverterEnabled } = await import('../server/youtubeService.js');
+  const prevVercel = process.env.VERCEL;
+  const prevDisable = process.env.SORASOUND_DISABLE_CLOUD_CONVERTER;
+  try {
+    process.env.VERCEL = '1';
+    delete process.env.SORASOUND_DISABLE_CLOUD_CONVERTER;
+    assert.equal(isCloudConverterEnabled(), process.platform === 'linux');
+
+    process.env.SORASOUND_DISABLE_CLOUD_CONVERTER = '1';
+    assert.equal(isCloudConverterEnabled(), false);
+  } finally {
+    if (prevVercel === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = prevVercel;
+    if (prevDisable === undefined) delete process.env.SORASOUND_DISABLE_CLOUD_CONVERTER;
+    else process.env.SORASOUND_DISABLE_CLOUD_CONVERTER = prevDisable;
+  }
+});
