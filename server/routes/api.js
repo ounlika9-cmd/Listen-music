@@ -43,10 +43,13 @@ import {
 import {
   checkToolStatus,
   convertYouTubeToMp3,
+  deleteYouTubeCookies,
   fetchVideoInfo,
+  getYouTubeCookiesStatus,
   isCloudConverterEnabled,
   normalizeYouTubeUrl,
   probeAudioDuration,
+  saveYouTubeCookiesText,
   searchYouTube,
 } from '../youtubeService.js';
 import { findLyricsForTrack } from '../lyricsService.js';
@@ -862,6 +865,33 @@ export function createApiRouter() {
     }
   });
 
+  router.get('/youtube/cookies/status', requireWritePasscode, async (_req, res, next) => {
+    try {
+      const status = await getYouTubeCookiesStatus();
+      res.json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/youtube/cookies', requireWritePasscode, async (req, res, next) => {
+    try {
+      const status = await saveYouTubeCookiesText(req.body?.cookies || '');
+      res.status(201).json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/youtube/cookies', requireWritePasscode, async (_req, res, next) => {
+    try {
+      const status = await deleteYouTubeCookies();
+      res.json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
   router.post('/youtube/info', async (req, res) => {
     if (
       await proxyConverterJson(req, res, '/api/youtube/info', {
@@ -985,7 +1015,11 @@ export function createApiRouter() {
           },
         });
       } catch (err) {
-        const msg = err?.message || 'Cloud conversion failed.';
+        const rawMsg = err?.message || 'Cloud conversion failed.';
+        const needsCookies = /sign in to confirm|not a bot|cookies/i.test(rawMsg);
+        const msg = needsCookies
+          ? 'YouTube ទាមទារភ្ជាប់គណនី (cookies.txt) នៅលើ Cloud Server — សូមចូល Admin → ស្ថានភាព & Cloud → ភ្ជាប់ YouTube cookies.txt ម្តង ដើម្បី Convert ២៤/៧ ដោយមិនបាច់បើកកុំព្យូទ័រ!'
+          : rawMsg;
         res.status(422).json({
           error: msg,
           job: {

@@ -127,6 +127,11 @@ const els = {
   introFileInput: document.getElementById('admin-intro-file-input'),
   introUploadBtn: document.getElementById('admin-intro-upload-btn'),
   introStatus: document.getElementById('admin-intro-status'),
+  ytCookiesBadge: document.getElementById('admin-yt-cookies-badge'),
+  ytCookiesFile: document.getElementById('admin-yt-cookies-file'),
+  ytCookiesSaveBtn: document.getElementById('admin-yt-cookies-save-btn'),
+  ytCookiesDeleteBtn: document.getElementById('admin-yt-cookies-delete-btn'),
+  ytCookiesStatus: document.getElementById('admin-yt-cookies-status'),
   healthGrid: document.getElementById('admin-health-grid'),
   poolsList: document.getElementById('admin-pools-list'),
   qrCard: document.getElementById('admin-qr-card'),
@@ -1489,6 +1494,7 @@ function bindEvents() {
   });
 
   bindIntroControls();
+  bindYtCookiesControls();
 
   els.modalCloseBtn?.addEventListener('click', closeModal);
   els.modalBackdrop?.addEventListener('click', (e) => {
@@ -1853,6 +1859,68 @@ function bindIntroControls() {
   });
 }
 
+async function refreshYtCookiesStatus() {
+  try {
+    const data = await apiJson('/api/youtube/cookies/status');
+    const km = i18n.lang === 'km';
+    const ok = Boolean(data?.configured);
+    if (els.ytCookiesBadge) {
+      els.ytCookiesBadge.textContent = ok
+        ? km
+          ? '🟢 បានភ្ជាប់រួច ✓'
+          : '🟢 Connected ✓'
+        : km
+          ? 'មិនទាន់ភ្ជាប់'
+          : 'Not set';
+    }
+    els.ytCookiesDeleteBtn?.classList.toggle('hidden', !ok || data?.source === 'env');
+  } catch {}
+}
+
+function bindYtCookiesControls() {
+  els.ytCookiesSaveBtn?.addEventListener('click', async () => {
+    const km = i18n.lang === 'km';
+    const file = els.ytCookiesFile?.files?.[0];
+    if (!file) {
+      showToast(km ? 'សូមជ្រើសឯកសារ cookies.txt ជាមុនសិន' : 'Please select cookies.txt first');
+      return;
+    }
+    if (els.ytCookiesSaveBtn) els.ytCookiesSaveBtn.disabled = true;
+    try {
+      const text = await file.text();
+      await apiJson('/api/youtube/cookies', {
+        method: 'POST',
+        body: JSON.stringify({ cookies: text }),
+      });
+      if (els.ytCookiesFile) els.ytCookiesFile.value = '';
+      const msg = km
+        ? '✓ បានភ្ជាប់ YouTube cookies រួចរាល់! អាច Convert ២៤/៧ ទោះបិទកុំព្យូទ័រ'
+        : '✓ YouTube cookies saved! Cloud Convert is ready 24/7.';
+      if (els.ytCookiesStatus) els.ytCookiesStatus.textContent = msg;
+      showToast(msg);
+      await refreshYtCookiesStatus();
+    } catch (err) {
+      if (els.ytCookiesStatus) els.ytCookiesStatus.textContent = err.message;
+      showToast(err.message);
+    } finally {
+      if (els.ytCookiesSaveBtn) els.ytCookiesSaveBtn.disabled = false;
+    }
+  });
+
+  els.ytCookiesDeleteBtn?.addEventListener('click', async () => {
+    const km = i18n.lang === 'km';
+    if (!window.confirm(km ? 'លុប YouTube cookies ចេញមែនទេ?' : 'Delete saved YouTube cookies?')) return;
+    try {
+      await apiJson('/api/youtube/cookies', { method: 'DELETE' });
+      if (els.ytCookiesStatus) els.ytCookiesStatus.textContent = '';
+      showToast('✓');
+      await refreshYtCookiesStatus();
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+}
+
 async function init() {
   applyTheme(state.theme, { persist: false });
   bindEvents();
@@ -1863,6 +1931,7 @@ async function init() {
     refreshHealth(),
     refreshAnalytics(),
     refreshIntroConfig(),
+    refreshYtCookiesStatus(),
   ]);
   setInterval(() => {
     if (state.activeTab === 'analytics' && document.visibilityState === 'visible') {

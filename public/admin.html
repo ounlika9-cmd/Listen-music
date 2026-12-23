@@ -509,6 +509,24 @@
             </form>
           </div>
 
+          <div class="card" style="margin-bottom: 16px;" id="admin-yt-cookies-card">
+            <div class="admin-count-row" style="margin-bottom: 10px;">
+              <h2 class="admin-section-title" style="margin: 0;">
+                🔑 គណនី YouTube សម្រាប់ Convert លើ Cloud ២៤/៧
+              </h2>
+              <span id="admin-yt-cookies-badge" class="admin-count-pill">មិនទាន់ភ្ជាប់</span>
+            </div>
+            <p class="admin-status-note" style="margin: 0 0 12px;">
+              ដើម្បី Convert YouTube → MP3 លើ Vercel ២៤/៧ ទោះបិទកុំព្យូទ័រ YouTube ទាមទារឯកសារ <code>cookies.txt</code> ពីគណនី YouTube របស់អ្នក (រក្សាទុកសម្ងាត់ក្នុង Supabase)។
+            </p>
+            <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center; margin-bottom: 10px;">
+              <input type="file" id="admin-yt-cookies-file" accept=".txt,text/plain" style="flex: 1; min-width: 200px;" />
+              <button type="button" class="btn btn-primary" id="admin-yt-cookies-save-btn">💾 រក្សាទុក cookies.txt</button>
+              <button type="button" class="btn btn-secondary hidden" id="admin-yt-cookies-delete-btn" style="color: #ef4444;">🗑️ លុប</button>
+            </div>
+            <div id="admin-yt-cookies-status" class="admin-status-note"></div>
+          </div>
+
           <div class="card" style="margin-bottom: 16px;">
             <h2 class="admin-section-title" id="health-section-title">📊 ស្ថានភាពប្រព័ន្ធ &amp; បណ្ណាល័យ</h2>
             <div class="health-grid" id="admin-health-grid"></div>
