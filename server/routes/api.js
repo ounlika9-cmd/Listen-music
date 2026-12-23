@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import fsPromises from 'node:fs/promises';
 import path from 'node:path';
+import { Readable } from 'node:stream';
 import express from 'express';
 import multer from 'multer';
 import QRCode from 'qrcode';
@@ -744,6 +745,12 @@ export function createApiRouter() {
         return;
       }
 
+      const isKaraoke = req.query.karaoke === '1';
+      if (isKaraoke) {
+        res.setHeader('Access-Control-Allow-Origin', '*');
+        res.setHeader('Access-Control-Expose-Headers', 'Content-Length, Content-Range, Accept-Ranges');
+      }
+
       if (track.audioPath) {
         const ext = path.extname(track.audioPath.split('?')[0]).toLowerCase() || '.mp3';
         const downloadName =
@@ -751,7 +758,9 @@ export function createApiRouter() {
         const publicUrl = getPublicStorageUrl(track.audioPath, { downloadFileName: downloadName });
         if (publicUrl) {
           const shouldProxy =
-            req.query.proxy === '1' || (Boolean(downloadName) && /^https?:\/\//i.test(track.audioPath));
+            req.query.proxy === '1' ||
+            isKaraoke ||
+            (Boolean(downloadName) && /^https?:\/\//i.test(track.audioPath));
           if (shouldProxy) {
             const upstreamHeaders = {};
             if (req.headers.range) {
@@ -777,6 +786,18 @@ export function createApiRouter() {
                   'Content-Disposition',
                   `attachment; filename="${safeAscii}${ext}"; filename*=UTF-8''${utf8Name}`
                 );
+              }
+              if (upstream.body && typeof Readable.fromWeb === 'function') {
+                const nodeStream = Readable.fromWeb(upstream.body);
+                res.on('close', () => {
+                  if (!res.writableEnded) nodeStream.destroy();
+                });
+                nodeStream.on('error', () => {
+                  if (!res.headersSent) res.status(502).end();
+                  else res.end();
+                });
+                nodeStream.pipe(res);
+                return;
               }
               const buf = Buffer.from(await upstream.arrayBuffer());
               res.end(buf);

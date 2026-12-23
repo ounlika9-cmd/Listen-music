@@ -31,6 +31,8 @@ export class BackgroundAudioEngine extends EventTarget {
     this.karaokeBassNode = null;
     this.karaokePresenceNode = null;
     this.karaokeFallbackNodes = null;
+    this._karaokeGraphPromise = null;
+    this._karaokeDirectConnected = false;
 
     this.queue = [];
     this.currentIndex = -1;
@@ -407,33 +409,57 @@ export class BackgroundAudioEngine extends EventTarget {
     const wasPlaying = !fromEl.paused && !fromEl.ended;
     const currentSrc = fromEl.src;
 
+    // Unlock AudioContext + MediaElementAudioSource synchronously inside the tap gesture
+    // so iOS Safari never drops audio or rejects play() after an async await.
     if (nextEnabled) {
-      await this.#ensureKaraokeGraph();
+      this.#initKaraokeContextSync();
     }
 
     this._isSwitchingTrack = true;
     fromEl.pause();
     this.karaokeEnabled = nextEnabled;
     const toEl = this.audio;
+    let playPromise = null;
 
     if (currentSrc) {
       const targetSrc = nextEnabled ? this.#buildKaraokeSrc(currentSrc) : this.#stripKaraokeParam(currentSrc);
-      if (toEl.src !== targetSrc) {
+      const srcChanged = toEl.src !== targetSrc;
+      if (srcChanged) {
         toEl.src = targetSrc;
-        await waitForMetadata(toEl, { forceNewLoad: true });
       }
       if (nextEnabled) {
         this.karaokeWorkletNode?.port?.postMessage({ type: 'reset' });
         this.#resumeKaraokeContextNonBlocking();
       }
-      toEl.currentTime = pos;
+      if (pos > 0) {
+        this.#seekWhenReady(toEl, pos, { forceWait: srcChanged });
+      }
       toEl.playbackRate = this.playbackRate;
       toEl.muted = false;
       toEl.volume = 1;
       if (wasPlaying) {
-        try {
-          await toEl.play();
-        } catch (err) {
+        this.userPaused = false;
+        this.shouldBePlaying = true;
+        playPromise = toEl.play();
+      }
+    }
+
+    if (nextEnabled) {
+      try {
+        await this.#ensureKaraokeGraph();
+      } catch (err) {
+        this.#emit('error', { message: err?.message || 'Could not start karaoke DSP' });
+      }
+    }
+
+    if (playPromise) {
+      try {
+        await playPromise;
+      } catch (err) {
+        if (err?.name === 'NotAllowedError') {
+          this.interruptedBySystem = true;
+          this.#armOneTimeGestureResume();
+        } else if (err?.name !== 'AbortError') {
           this.#emit('error', { message: err?.message || 'Could not switch audio mode' });
         }
       }
@@ -1070,7 +1096,7 @@ export class BackgroundAudioEngine extends EventTarget {
     }
   }
 
-  #seekWhenReady(audioEl, targetSeconds) {
+  #seekWhenReady(audioEl, targetSeconds, { forceWait = false } = {}) {
     const applySeek = () => {
       try {
         const dur = Number.isFinite(audioEl.duration) && audioEl.duration > 0 ? audioEl.duration : 0;
@@ -1079,7 +1105,7 @@ export class BackgroundAudioEngine extends EventTarget {
         // Ignore seek errors before metadata
       }
     };
-    if (audioEl.readyState >= 1) {
+    if (!forceWait && audioEl.readyState >= 1) {
       applySeek();
     } else {
       audioEl.addEventListener('loadedmetadata', applySeek, { once: true });
@@ -1269,14 +1295,14 @@ export class BackgroundAudioEngine extends EventTarget {
       const pWidth = this.karaokeWorkletNode.parameters.get('stereoWidth');
       pCut?.setTargetAtTime(cut, now, 0.03);
       pDeep?.setTargetAtTime(isDeep, now, 0.03);
-      pWidth?.setTargetAtTime(isDeep ? 1.2 : 1.12, now, 0.05);
+      pWidth?.setTargetAtTime(isDeep ? 1.16 : 1.1, now, 0.05);
     }
 
     if (this.karaokeFallbackNodes) {
       const { dryMidGain, sideGain } = this.karaokeFallbackNodes;
       const keepMid = Math.max(0.02, 1 - cut * (isDeep ? 0.98 : 0.9));
       dryMidGain.gain.setTargetAtTime(keepMid, now, 0.03);
-      sideGain.gain.setTargetAtTime(1 + cut * (isDeep ? 1.85 : 1.55), now, 0.03);
+      sideGain.gain.setTargetAtTime(1 + cut * (isDeep ? 1.65 : 1.35), now, 0.03);
     }
 
     if (this.karaokeBassNode) {
@@ -1284,18 +1310,22 @@ export class BackgroundAudioEngine extends EventTarget {
     }
 
     if (this.karaokePresenceNode) {
-      const dip = isDeep ? -2.2 * cut : -0.8 * cut;
+      const dip = isDeep ? -1.6 * cut : -0.5 * cut;
       this.karaokePresenceNode.gain.setTargetAtTime(dip, now, 0.04);
     }
   }
 
-  async #ensureKaraokeGraph() {
+  #initKaraokeContextSync() {
     const AudioCtx = window.AudioContext || window.webkitAudioContext;
     if (!AudioCtx) {
       throw new Error('Web Audio API is not supported in this browser');
     }
     if (!this.karaokeCtx) {
-      this.karaokeCtx = new AudioCtx();
+      try {
+        this.karaokeCtx = new AudioCtx({ latencyHint: 'playback' });
+      } catch {
+        this.karaokeCtx = new AudioCtx();
+      }
       this.karaokeCtx.addEventListener('statechange', () => {
         const st = this.karaokeCtx?.state;
         if (st === 'interrupted') {
@@ -1327,112 +1357,154 @@ export class BackgroundAudioEngine extends EventTarget {
       presencePolish.type = 'peaking';
       presencePolish.frequency.value = 2300;
       presencePolish.Q.value = 1.1;
-      presencePolish.gain.value = -1.5;
+      presencePolish.gain.value = -1.2;
       this.karaokePresenceNode = presencePolish;
 
       const compressor = this.karaokeCtx.createDynamicsCompressor();
-      compressor.threshold.value = -14;
-      compressor.knee.value = 12;
-      compressor.ratio.value = 3.5;
+      compressor.threshold.value = -18;
+      compressor.knee.value = 14;
+      compressor.ratio.value = 2.8;
       compressor.attack.value = 0.005;
-      compressor.release.value = 0.14;
+      compressor.release.value = 0.16;
 
       const masterGain = this.karaokeCtx.createGain();
-      masterGain.gain.value = 1.16;
+      masterGain.gain.value = 1.32;
 
       bassShelf.connect(presencePolish);
       presencePolish.connect(compressor);
       compressor.connect(masterGain);
       masterGain.connect(this.karaokeCtx.destination);
 
-      // Prefer Pro STFT Spectral AudioWorklet; gracefully fall back on browsers without AudioWorklet
-      let workletReady = false;
-      if (this.karaokeCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
-        try {
-          await this.karaokeCtx.audioWorklet.addModule('/js/karaokeWorklet.js');
-          const workletNode = new AudioWorkletNode(this.karaokeCtx, 'karaoke-spectral-processor', {
-            numberOfInputs: 1,
-            numberOfOutputs: 1,
-            outputChannelCount: [2],
-          });
-          this.karaokeSource.connect(workletNode);
-          workletNode.connect(bassShelf);
-          this.karaokeWorkletNode = workletNode;
-          this.karaokeEngineType = 'worklet';
-          workletReady = true;
-        } catch {
-          workletReady = false;
-        }
-      }
-
-      if (!workletReady) {
-        // Upgraded 3-Band True-Stereo Mid/Side fallback (Low <180Hz + Mid/Side vocal cut + High Air >7.5kHz)
-        const splitter = this.karaokeCtx.createChannelSplitter(2);
-        const merger = this.karaokeCtx.createChannelMerger(2);
-
-        const midSum = this.karaokeCtx.createGain();
-        midSum.gain.value = 0.5;
-        const sideL = this.karaokeCtx.createGain();
-        sideL.gain.value = 0.5;
-        const sideR = this.karaokeCtx.createGain();
-        sideR.gain.value = -0.5;
-        const sideBus = this.karaokeCtx.createGain();
-        const sideGain = this.karaokeCtx.createGain();
-        sideGain.gain.value = 2.4;
-
-        // Mid band-split: keep <180Hz bass + >7.5kHz sparkle, attenuate 180-7500Hz vocals
-        const midLow1 = this.karaokeCtx.createBiquadFilter();
-        midLow1.type = 'lowpass';
-        midLow1.frequency.value = 175;
-        midLow1.Q.value = 0.707;
-
-        const midAir = this.karaokeCtx.createBiquadFilter();
-        midAir.type = 'highpass';
-        midAir.frequency.value = 7500;
-        midAir.Q.value = 0.707;
-
-        const midVocBand = this.karaokeCtx.createBiquadFilter();
-        midVocBand.type = 'bandpass';
-        midVocBand.frequency.value = 1200;
-        midVocBand.Q.value = 0.35;
-        const dryMidGain = this.karaokeCtx.createGain();
-        dryMidGain.gain.value = 0.06;
-
-        const midOut = this.karaokeCtx.createGain();
-        const sideInvert = this.karaokeCtx.createGain();
-        sideInvert.gain.value = -1;
-
-        this.karaokeSource.connect(splitter);
-        splitter.connect(midSum, 0);
-        splitter.connect(midSum, 1);
-        splitter.connect(sideL, 0);
-        splitter.connect(sideR, 1);
-        sideL.connect(sideBus);
-        sideR.connect(sideBus);
-        sideBus.connect(sideGain);
-
-        midSum.connect(midLow1);
-        midLow1.connect(midOut);
-        midSum.connect(midAir);
-        midAir.connect(midOut);
-        midSum.connect(midVocBand);
-        midVocBand.connect(dryMidGain);
-        dryMidGain.connect(midOut);
-
-        // True stereo reconstruction: L = Mid + Side, R = Mid - Side
-        midOut.connect(merger, 0, 0);
-        sideGain.connect(merger, 0, 0);
-        midOut.connect(merger, 0, 1);
-        sideGain.connect(sideInvert);
-        sideInvert.connect(merger, 0, 1);
-
-        merger.connect(bassShelf);
-        this.karaokeFallbackNodes = { dryMidGain, sideGain };
-        this.karaokeEngineType = 'fallback';
-      }
-
-      this.#applyKaraokeParams();
+      // Bridge directly until the async AudioWorklet module finishes loading
+      this.karaokeSource.connect(bassShelf);
+      this._karaokeDirectConnected = true;
     }
+
+    if (this.karaokeCtx.state === 'suspended' || this.karaokeCtx.state === 'interrupted') {
+      this.karaokeCtx.resume().catch(() => {});
+    }
+  }
+
+  async #ensureKaraokeGraph() {
+    this.#initKaraokeContextSync();
+
+    if (this.karaokeEngineType !== 'none') {
+      if (this.karaokeCtx.state === 'suspended' || this.karaokeCtx.state === 'interrupted') {
+        await this.karaokeCtx.resume().catch(() => {});
+      }
+      return;
+    }
+
+    if (!this._karaokeGraphPromise) {
+      this._karaokeGraphPromise = (async () => {
+        const bassShelf = this.karaokeBassNode;
+        let workletReady = false;
+
+        if (this.karaokeCtx.audioWorklet && typeof AudioWorkletNode !== 'undefined') {
+          try {
+            await this.karaokeCtx.audioWorklet.addModule('/js/karaokeWorklet.js?v=2');
+            const workletNode = new AudioWorkletNode(this.karaokeCtx, 'karaoke-spectral-processor', {
+              numberOfInputs: 1,
+              numberOfOutputs: 1,
+              outputChannelCount: [2],
+            });
+            if (this._karaokeDirectConnected) {
+              try {
+                this.karaokeSource.disconnect(bassShelf);
+              } catch {
+                // Ignore if already disconnected
+              }
+              this._karaokeDirectConnected = false;
+            }
+            this.karaokeSource.connect(workletNode);
+            workletNode.connect(bassShelf);
+            this.karaokeWorkletNode = workletNode;
+            this.karaokeEngineType = 'worklet';
+            workletReady = true;
+          } catch {
+            workletReady = false;
+          }
+        }
+
+        if (!workletReady) {
+          // Upgraded 3-Band True-Stereo Mid/Side fallback (Low <165Hz + Mid/Side vocal cut + High Air >7kHz)
+          if (this._karaokeDirectConnected) {
+            try {
+              this.karaokeSource.disconnect(bassShelf);
+            } catch {
+              // Ignore if already disconnected
+            }
+            this._karaokeDirectConnected = false;
+          }
+
+          const splitter = this.karaokeCtx.createChannelSplitter(2);
+          const merger = this.karaokeCtx.createChannelMerger(2);
+
+          const midSum = this.karaokeCtx.createGain();
+          midSum.gain.value = 0.5;
+          const sideL = this.karaokeCtx.createGain();
+          sideL.gain.value = 0.5;
+          const sideR = this.karaokeCtx.createGain();
+          sideR.gain.value = -0.5;
+          const sideBus = this.karaokeCtx.createGain();
+          const sideGain = this.karaokeCtx.createGain();
+          sideGain.gain.value = 2.1;
+
+          const midLow1 = this.karaokeCtx.createBiquadFilter();
+          midLow1.type = 'lowpass';
+          midLow1.frequency.value = 165;
+          midLow1.Q.value = 0.707;
+
+          const midAir = this.karaokeCtx.createBiquadFilter();
+          midAir.type = 'highpass';
+          midAir.frequency.value = 7000;
+          midAir.Q.value = 0.707;
+
+          const midVocBand = this.karaokeCtx.createBiquadFilter();
+          midVocBand.type = 'bandpass';
+          midVocBand.frequency.value = 1200;
+          midVocBand.Q.value = 0.35;
+          const dryMidGain = this.karaokeCtx.createGain();
+          dryMidGain.gain.value = 0.06;
+
+          const midOut = this.karaokeCtx.createGain();
+          const sideInvert = this.karaokeCtx.createGain();
+          sideInvert.gain.value = -1;
+
+          this.karaokeSource.connect(splitter);
+          splitter.connect(midSum, 0);
+          splitter.connect(midSum, 1);
+          splitter.connect(sideL, 0);
+          splitter.connect(sideR, 1);
+          sideL.connect(sideBus);
+          sideR.connect(sideBus);
+          sideBus.connect(sideGain);
+
+          midSum.connect(midLow1);
+          midLow1.connect(midOut);
+          midSum.connect(midAir);
+          midAir.connect(midOut);
+          midSum.connect(midVocBand);
+          midVocBand.connect(dryMidGain);
+          dryMidGain.connect(midOut);
+
+          midOut.connect(merger, 0, 0);
+          sideGain.connect(merger, 0, 0);
+          midOut.connect(merger, 0, 1);
+          sideGain.connect(sideInvert);
+          sideInvert.connect(merger, 0, 1);
+
+          merger.connect(bassShelf);
+          this.karaokeFallbackNodes = { dryMidGain, sideGain };
+          this.karaokeEngineType = 'fallback';
+        }
+
+        this.#applyKaraokeParams();
+        this.#emit('settingschange');
+      })();
+    }
+
+    await this._karaokeGraphPromise;
 
     if (this.karaokeCtx.state === 'suspended' || this.karaokeCtx.state === 'interrupted') {
       await this.karaokeCtx.resume().catch(() => {});

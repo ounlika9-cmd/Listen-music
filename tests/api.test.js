@@ -800,6 +800,19 @@ test('STFT Spectral Karaoke AudioWorklet suppresses off-center vocals, preserves
   }
   const stereo = run(inL, inR, { vocalCut: 0.95, deepCut: 0 });
   assert.ok(rmsDb(stereo.outL, 44100) - rmsDb(stereo.outR, 44100) > 5, 'Output must remain true stereo');
+
+  // 5) Panned left guitar + slightly off-center vocal: coherence-gating keeps vocal cut > 25 dB
+  const vocalOnlyR = new Float32Array(N);
+  for (let i = 0; i < N; i += 1) {
+    const vocal = 0.45 * Math.sin((2 * Math.PI * 1000 * i) / sr);
+    const guitarL = 0.45 * Math.sin((2 * Math.PI * 1450 * i) / sr);
+    inL[i] = vocal * 0.933 + guitarL;
+    inR[i] = vocal;
+    vocalOnlyR[i] = vocal;
+  }
+  const gated = run(inL, inR, { vocalCut: 1.0, deepCut: 1 });
+  const gatedCutDb = rmsDb(vocalOnlyR, 44100) - rmsDb(gated.outR, 44100);
+  assert.ok(gatedCutDb > 25, `Expected >25 dB vocal cut despite loud panned guitar, got ${gatedCutDb.toFixed(1)} dB`);
 });
 
 test('App color themes provide 6 validated palettes including Christmas snow with bilingual labels', async () => {
