@@ -26,7 +26,7 @@ const CLOUD_YTDLP_PATH = path.join(CLOUD_BIN_DIR, 'yt-dlp');
 const CLOUD_FFMPEG_PATH = path.join(CLOUD_BIN_DIR, 'ffmpeg');
 const CLOUD_COOKIES_PATH = path.join(CLOUD_BIN_DIR, 'yt-cookies.txt');
 const COOKIES_BUCKET = 'analytics';
-const COOKIES_OBJECT = 'yt-cookies.txt';
+const COOKIES_OBJECT = 'yt-cookies.json';
 
 let ytdlpDownloadPromise = null;
 let ffmpegDownloadPromise = null;
@@ -123,13 +123,20 @@ async function ensureCookiesFile({ forceRefresh = false } = {}) {
         await fs.unlink(CLOUD_COOKIES_PATH).catch(() => {});
         return null;
       }
-      const text = await data.text();
+      const rawText = await data.text();
+      let text = '';
+      try {
+        const parsed = JSON.parse(rawText);
+        text = typeof parsed?.cookies === 'string' ? parsed.cookies : '';
+      } catch {
+        text = rawText;
+      }
       if (!text.trim()) {
         writtenCookiesSig = 'sb:none';
         return null;
       }
       await fs.mkdir(CLOUD_BIN_DIR, { recursive: true });
-      await fs.writeFile(CLOUD_COOKIES_PATH, text, { encoding: 'utf8', mode: 0o600 });
+      await fs.writeFile(CLOUD_COOKIES_PATH, `${text.trim()}\n`, { encoding: 'utf8', mode: 0o600 });
       writtenCookiesSig = `sb:${text.length}`;
       return CLOUD_COOKIES_PATH;
     } catch {
@@ -157,11 +164,12 @@ export async function saveYouTubeCookiesText(rawText) {
   }
   if (isSupabaseConfigured() && canWriteSupabase()) {
     const admin = getSupabaseAdminClient();
+    const payload = JSON.stringify({ cookies: `${clean}\n`, updatedAt: new Date().toISOString() });
     const { error } = await admin.storage
       .from(COOKIES_BUCKET)
-      .upload(COOKIES_OBJECT, Buffer.from(`${clean}\n`, 'utf8'), {
+      .upload(COOKIES_OBJECT, Buffer.from(payload, 'utf8'), {
         upsert: true,
-        contentType: 'text/plain',
+        contentType: 'application/json',
         cacheControl: '0',
       });
     if (error) throw new Error(error.message);
