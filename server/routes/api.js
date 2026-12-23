@@ -57,6 +57,14 @@ import {
   savePushSubscription,
   sendPushToAll,
 } from '../pushService.js';
+import {
+  MAX_INTRO_BYTES,
+  deleteIntroAudio,
+  getIntroAudioTarget,
+  getIntroConfig,
+  saveIntroAudio,
+  updateIntroSettings,
+} from '../introStore.js';
 
 const ALLOWED_AUDIO_EXTS = new Set(['.mp3', '.m4a', '.wav', '.ogg', '.flac', '.aac', '.webm', '.opus']);
 
@@ -92,6 +100,23 @@ const upload = multer({
       cb(null, true);
     } else {
       cb(new Error('Unsupported audio format. Please upload MP3, M4A, WAV, OGG, FLAC, or AAC.'));
+    }
+  },
+});
+
+const introUpload = multer({
+  storage: multer.memoryStorage(),
+  limits: { fileSize: MAX_INTRO_BYTES },
+  fileFilter: (_req, file, cb) => {
+    const ext = path.extname(file.originalname || '').toLowerCase();
+    if (
+      ALLOWED_AUDIO_EXTS.has(ext) ||
+      ext === '.mp4' ||
+      String(file.mimetype || '').startsWith('audio/')
+    ) {
+      cb(null, true);
+    } else {
+      cb(new Error('Unsupported intro audio format. Please use WAV, MP3, M4A, AAC, OGG, or WEBM.'));
     }
   },
 });
@@ -358,6 +383,93 @@ export function createApiRouter() {
     try {
       const status = await getPushPublicStatus();
       res.json(status);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/intro', async (_req, res, next) => {
+    try {
+      const intro = await getIntroConfig();
+      res.json({ intro });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.get('/intro/audio', async (req, res, next) => {
+    try {
+      const target = await getIntroAudioTarget();
+      if (!target) {
+        res.status(404).json({ error: 'Intro sound not configured' });
+        return;
+      }
+      if (target.kind === 'redirect') {
+        res.setHeader('Cache-Control', 'public, max-age=300');
+        res.redirect(302, target.url);
+        return;
+      }
+      const range = req.headers.range;
+      const total = target.size;
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('Content-Type', target.contentType || 'audio/wav');
+      res.setHeader('Cache-Control', 'public, max-age=300');
+      if (range) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(range);
+        if (match) {
+          const start = match[1] ? Number(match[1]) : 0;
+          const end = match[2] ? Math.min(Number(match[2]), total - 1) : total - 1;
+          if (start <= end && start < total) {
+            res.status(206);
+            res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+            res.setHeader('Content-Length', String(end - start + 1));
+            fs.createReadStream(target.filePath, { start, end }).pipe(res);
+            return;
+          }
+        }
+      }
+      res.setHeader('Content-Length', String(total));
+      fs.createReadStream(target.filePath).pipe(res);
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.post('/intro', requireWritePasscode, introUpload.single('audio'), async (req, res, next) => {
+    try {
+      if (!req.file?.buffer) {
+        res.status(400).json({ error: 'Please record or choose an audio file.' });
+        return;
+      }
+      const intro = await saveIntroAudio({
+        buffer: req.file.buffer,
+        originalName: decodeOriginalName(req.file.originalname || 'intro.wav'),
+        mimeType: req.file.mimetype || 'audio/wav',
+        enabled: req.body?.enabled,
+        volume: req.body?.volume,
+      });
+      res.status(201).json({ intro });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.patch('/intro', requireWritePasscode, async (req, res, next) => {
+    try {
+      const intro = await updateIntroSettings({
+        enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+        volume: req.body?.volume,
+      });
+      res.json({ intro });
+    } catch (err) {
+      next(err);
+    }
+  });
+
+  router.delete('/intro', requireWritePasscode, async (_req, res, next) => {
+    try {
+      const intro = await deleteIntroAudio();
+      res.json({ intro });
     } catch (err) {
       next(err);
     }

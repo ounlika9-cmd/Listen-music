@@ -1677,3 +1677,78 @@ test('Newly released tracks stay strictly at the very top, capped at 20 with old
   assert.equal(sorted25[20].id, 'n-21');
   assert.equal(sorted25[25].id, 'older-2026');
 });
+
+test('App Intro Voice API supports upload, audio streaming, enable/volume toggle, and delete', async (t) => {
+  const { resetIntroCacheForTest } = await import('../server/introStore.js');
+  resetIntroCacheForTest();
+
+  const { createApp } = await import('../server/index.js');
+  const app = await createApp();
+  const server = await new Promise((resolve) => {
+    const s = app.listen(0, '127.0.0.1', () => resolve(s));
+  });
+  const baseUrl = `http://127.0.0.1:${server.address().port}`;
+  t.after(async () => {
+    await fetch(`${baseUrl}/api/intro`, { method: 'DELETE' }).catch(() => {});
+    server.close();
+  });
+
+  // 1) Upload a tiny valid WAV voice sample
+  const wavBuf = Buffer.alloc(44 + 200);
+  wavBuf.write('RIFF', 0);
+  wavBuf.writeUInt32LE(36 + 200, 4);
+  wavBuf.write('WAVE', 8);
+  wavBuf.write('fmt ', 12);
+  wavBuf.writeUInt32LE(16, 16);
+  wavBuf.writeUInt16LE(1, 20);
+  wavBuf.writeUInt16LE(1, 22);
+  wavBuf.writeUInt32LE(22050, 24);
+  wavBuf.writeUInt32LE(44100, 28);
+  wavBuf.writeUInt16LE(2, 32);
+  wavBuf.writeUInt16LE(16, 34);
+  wavBuf.write('data', 36);
+  wavBuf.writeUInt32LE(200, 40);
+
+  const fd = new FormData();
+  fd.append('audio', new Blob([wavBuf], { type: 'audio/wav' }), 'my-voice.wav');
+  fd.append('volume', '0.9');
+
+  const uploadRes = await fetch(`${baseUrl}/api/intro`, { method: 'POST', body: fd });
+  assert.equal(uploadRes.status, 201);
+  const uploadJson = await uploadRes.json();
+  assert.equal(uploadJson.intro.enabled, true);
+  assert.equal(uploadJson.intro.hasAudio, true);
+  assert.equal(uploadJson.intro.volume, 0.9);
+  assert.ok(uploadJson.intro.audioUrl.startsWith('/api/intro/audio?v='));
+
+  // 2) GET /api/intro returns saved config
+  const getRes = await fetch(`${baseUrl}/api/intro`);
+  assert.equal(getRes.status, 200);
+  const getJson = await getRes.json();
+  assert.equal(getJson.intro.enabled, true);
+  assert.equal(getJson.intro.fileName, 'my-voice.wav');
+
+  // 3) GET /api/intro/audio serves audio bytes (and supports Range)
+  const audioRes = await fetch(`${baseUrl}${getJson.intro.audioUrl}`);
+  assert.equal(audioRes.status, 200);
+  const bytes = Buffer.from(await audioRes.arrayBuffer());
+  assert.equal(bytes.length, wavBuf.length);
+
+  // 4) PATCH /api/intro toggles enabled & adjusts volume
+  const patchRes = await fetch(`${baseUrl}/api/intro`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ enabled: false, volume: 0.65 }),
+  });
+  assert.equal(patchRes.status, 200);
+  const patchJson = await patchRes.json();
+  assert.equal(patchJson.intro.enabled, false);
+  assert.equal(patchJson.intro.volume, 0.65);
+
+  // 5) DELETE /api/intro cleans up config & audio
+  const delRes = await fetch(`${baseUrl}/api/intro`, { method: 'DELETE' });
+  assert.equal(delRes.status, 200);
+  const delJson = await delRes.json();
+  assert.equal(delJson.intro.hasAudio, false);
+  assert.equal(delJson.intro.enabled, false);
+});

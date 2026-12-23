@@ -400,6 +400,69 @@
             </div>
           </div>
 
+          <div class="card" style="margin-bottom: 16px;" id="admin-intro-card">
+            <div class="admin-count-row" style="margin-bottom: 10px;">
+              <h2 class="admin-section-title" style="margin: 0;" id="intro-section-title">
+                🎙️ សំឡេងស្វាគមន៍ពេលបើកអេប (សំឡេងផ្ទាល់ខ្លួន)
+              </h2>
+              <span id="admin-intro-badge" class="admin-count-pill">មិនទាន់មានសំឡេង</span>
+            </div>
+            <p class="admin-status-note" style="margin: 0 0 12px;">
+              ថតសំឡេងរបស់អ្នកផ្ទាល់ ឬជ្រើសឯកសារសំឡេង (MP3 / M4A / WAV ≤ 4MB) — ពេលអ្នកប្រើប្រាស់បើកអេប វានឹងបន្លឺសំឡេងស្វាគមន៍របស់អ្នក!
+            </p>
+
+            <!-- Live Current Intro Preview + Controls -->
+            <div id="admin-intro-current" class="hidden" style="margin-bottom: 14px; padding: 12px; border-radius: 12px; border: 1px solid var(--border); background: var(--surface-tint);">
+              <div style="display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; margin-bottom: 10px;">
+                <strong id="admin-intro-filename" style="font-size: 0.88rem;">intro.wav</strong>
+                <div style="display: flex; gap: 8px; flex-wrap: wrap;">
+                  <button type="button" class="btn btn-secondary" id="admin-intro-toggle-btn">🔊 កំពុងបើក</button>
+                  <button type="button" class="btn btn-secondary" id="admin-intro-delete-btn" style="color: #ef4444;">🗑️ លុប</button>
+                </div>
+              </div>
+              <audio id="admin-intro-player" controls preload="metadata" style="width: 100%; height: 40px; margin-bottom: 10px;"></audio>
+              <div style="display: flex; align-items: center; gap: 10px;">
+                <label for="admin-intro-volume" class="field-label" style="margin: 0; white-space: nowrap;">🔊 កម្រិតសំឡេង៖</label>
+                <input type="range" id="admin-intro-volume" min="10" max="100" step="5" value="85" style="flex: 1;" />
+                <span id="admin-intro-volume-label" style="font-size: 0.82rem; font-weight: 600; min-width: 38px; text-align: right;">85%</span>
+              </div>
+            </div>
+
+            <!-- Option 1: Live Mic Recorder -->
+            <div style="margin-bottom: 12px; padding: 12px; border-radius: 12px; border: 1px dashed var(--border);">
+              <div class="field-label" style="margin-bottom: 8px;">វិធីទី ១៖ ថតសំឡេងផ្ទាល់តាមមីក្រូហ្វូន (Record Voice)</div>
+              <div class="convert-actions" style="flex-wrap: wrap; align-items: center;">
+                <button type="button" class="btn btn-primary" id="intro-record-btn">🎙️ ចាប់ផ្ដើមថតសំឡេង</button>
+                <button type="button" class="btn btn-secondary hidden" id="intro-stop-btn" style="color: #ef4444;">⏹ បញ្ឈប់ការថត</button>
+                <span id="intro-record-timer" class="admin-status-note" style="margin: 0;"></span>
+              </div>
+              <div id="intro-recorded-preview-wrap" class="hidden" style="margin-top: 10px;">
+                <audio id="intro-recorded-preview" controls style="width: 100%; height: 40px; margin-bottom: 8px;"></audio>
+                <div class="convert-actions">
+                  <button type="button" class="btn btn-primary" id="intro-save-recorded-btn">💾 រក្សាទុកសំឡេងដែលបានថត</button>
+                  <button type="button" class="btn btn-secondary" id="intro-discard-recorded-btn">បោះបង់</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Option 2: Upload Audio File -->
+            <form id="admin-intro-upload-form" class="converter-form" style="gap: 10px;">
+              <div class="field-label" style="margin: 0;">វិធីទី ២៖ ឬជ្រើសឯកសារសំឡេងដែលមានស្រាប់ (MP3 / M4A / WAV)</div>
+              <div style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
+                <input
+                  type="file"
+                  id="admin-intro-file-input"
+                  accept="audio/*,.mp3,.m4a,.wav,.aac,.ogg"
+                  style="flex: 1; min-width: 200px;"
+                />
+                <button type="submit" class="btn btn-secondary" id="admin-intro-upload-btn">
+                  ⬆️ បញ្ចូលឯកសារសំឡេង
+                </button>
+              </div>
+              <div id="admin-intro-status" class="admin-status-note"></div>
+            </form>
+          </div>
+
           <div class="card" style="margin-bottom: 16px;">
             <div class="admin-count-row" style="margin-bottom: 10px;">
               <h2 class="admin-section-title" style="margin: 0;" id="push-section-title">

@@ -3516,6 +3516,101 @@ function handleNotificationDeepLink({ trackId = null, playlistId = null } = {}) 
   }
 }
 
+let appIntroPlayedThisLoad = false;
+
+async function initAppIntroSound() {
+  if (appIntroPlayedThisLoad) return;
+  try {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('play')) return; // Skip intro when deep-linking straight to play a song
+  } catch {}
+
+  if (navigator.onLine === false) return;
+
+  try {
+    const res = await fetch('/api/intro', { cache: 'no-store' });
+    if (!res.ok) return;
+    const data = await res.json().catch(() => null);
+    const intro = data?.intro;
+    if (!intro?.enabled || !intro?.hasAudio || !intro?.audioUrl) return;
+    if (player.isPlaying) return;
+
+    const src = intro.directUrl
+      ? `${intro.directUrl}${intro.directUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(intro.updatedAt || '1')}`
+      : intro.audioUrl;
+
+    const introAudio = new Audio(src);
+    introAudio.preload = 'auto';
+    introAudio.playsInline = true;
+    introAudio.volume = Math.max(0.1, Math.min(1, Number(intro.volume) || 0.85));
+
+    const stopIntro = () => {
+      try {
+        introAudio.pause();
+        introAudio.currentTime = 0;
+      } catch {}
+    };
+
+    // Never talk over a song if the user starts playing music
+    const onMusicPlay = () => {
+      appIntroPlayedThisLoad = true;
+      stopIntro();
+      cleanupUnlock();
+    };
+    player.audio?.addEventListener('play', onMusicPlay, { once: true });
+
+    let unlockArmed = false;
+    const PLAY_TRIGGER_SELECTOR =
+      '.track-play-area, .popular-card, #mini-play-btn, #sheet-play-btn, .artist-play-all-btn, .popular-action-btn';
+
+    const onFirstGesture = (e) => {
+      cleanupUnlock();
+      if (appIntroPlayedThisLoad || player.isPlaying) return;
+      if (e?.target?.closest?.(PLAY_TRIGGER_SELECTOR)) {
+        appIntroPlayedThisLoad = true;
+        return;
+      }
+      appIntroPlayedThisLoad = true;
+      introAudio.play().catch(() => {});
+    };
+
+    const cleanupUnlock = () => {
+      if (!unlockArmed) return;
+      unlockArmed = false;
+      window.removeEventListener('pointerdown', onFirstGesture, true);
+      window.removeEventListener('touchstart', onFirstGesture, true);
+      window.removeEventListener('click', onFirstGesture, true);
+      window.removeEventListener('keydown', onFirstGesture, true);
+    };
+
+    introAudio.addEventListener(
+      'ended',
+      () => {
+        player.audio?.removeEventListener('play', onMusicPlay);
+        cleanupUnlock();
+      },
+      { once: true }
+    );
+
+    try {
+      await introAudio.play();
+      appIntroPlayedThisLoad = true;
+    } catch {
+      // Mobile browsers (iOS Safari / Android Chrome) block autoplay before the first tap.
+      // Arm a one-time gesture listener so the intro voice plays smoothly on the first touch.
+      if (!appIntroPlayedThisLoad && !player.isPlaying) {
+        unlockArmed = true;
+        window.addEventListener('pointerdown', onFirstGesture, { capture: true, passive: true });
+        window.addEventListener('touchstart', onFirstGesture, { capture: true, passive: true });
+        window.addEventListener('click', onFirstGesture, { capture: true, passive: true });
+        window.addEventListener('keydown', onFirstGesture, { capture: true });
+      }
+    }
+  } catch {
+    // Intro voice is optional; fail silently
+  }
+}
+
 async function init() {
   applyTheme(state.theme, { persist: false });
   bindEvents();
@@ -3530,6 +3625,7 @@ async function init() {
   }
   applyLanguage();
   updateTransportSettingsUI();
+  initAppIntroSound();
   await refreshLibrary();
   handleNotificationDeepLink();
   if (

@@ -108,6 +108,25 @@ const els = {
   pushPlaylistSelect: document.getElementById('push-playlist-select'),
   pushSubmitBtn: document.getElementById('admin-push-submit'),
   pushStatus: document.getElementById('admin-push-status'),
+  introBadge: document.getElementById('admin-intro-badge'),
+  introCurrentBox: document.getElementById('admin-intro-current'),
+  introFilename: document.getElementById('admin-intro-filename'),
+  introToggleBtn: document.getElementById('admin-intro-toggle-btn'),
+  introDeleteBtn: document.getElementById('admin-intro-delete-btn'),
+  introPlayer: document.getElementById('admin-intro-player'),
+  introVolume: document.getElementById('admin-intro-volume'),
+  introVolumeLabel: document.getElementById('admin-intro-volume-label'),
+  introRecordBtn: document.getElementById('intro-record-btn'),
+  introStopBtn: document.getElementById('intro-stop-btn'),
+  introRecordTimer: document.getElementById('intro-record-timer'),
+  introRecordedWrap: document.getElementById('intro-recorded-preview-wrap'),
+  introRecordedPlayer: document.getElementById('intro-recorded-preview'),
+  introSaveRecordedBtn: document.getElementById('intro-save-recorded-btn'),
+  introDiscardRecordedBtn: document.getElementById('intro-discard-recorded-btn'),
+  introUploadForm: document.getElementById('admin-intro-upload-form'),
+  introFileInput: document.getElementById('admin-intro-file-input'),
+  introUploadBtn: document.getElementById('admin-intro-upload-btn'),
+  introStatus: document.getElementById('admin-intro-status'),
   healthGrid: document.getElementById('admin-health-grid'),
   poolsList: document.getElementById('admin-pools-list'),
   qrCard: document.getElementById('admin-qr-card'),
@@ -1399,9 +1418,368 @@ function bindEvents() {
     showToast('✓');
   });
 
+  bindIntroControls();
+
   els.modalCloseBtn?.addEventListener('click', closeModal);
   els.modalBackdrop?.addEventListener('click', (e) => {
     if (e.target === els.modalBackdrop) closeModal();
+  });
+}
+
+/* APP INTRO VOICE (RECORD / UPLOAD / SETTINGS) */
+let introState = null;
+let introMediaRecorder = null;
+let introMediaStream = null;
+let introRecordedChunks = [];
+let introRecordedBlob = null;
+let introRecordedUrl = null;
+let introRecordTick = null;
+let introRecordStartedAt = 0;
+
+function encodeMonoWavFromAudioBuffer(audioBuffer, targetRate = 22050) {
+  const srcRate = audioBuffer.sampleRate || 44100;
+  const channels = audioBuffer.numberOfChannels || 1;
+  const srcLen = audioBuffer.length;
+  const mono = new Float32Array(srcLen);
+  for (let ch = 0; ch < channels; ch += 1) {
+    const data = audioBuffer.getChannelData(ch);
+    for (let i = 0; i < srcLen; i += 1) {
+      mono[i] += data[i] / channels;
+    }
+  }
+
+  const outRate = Math.min(srcRate, targetRate);
+  const ratio = srcRate / outRate;
+  const outLen = Math.max(1, Math.floor(srcLen / ratio));
+  const pcm = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i += 1) {
+    const pos = i * ratio;
+    const idx = Math.floor(pos);
+    const frac = pos - idx;
+    const s0 = mono[idx] || 0;
+    const s1 = mono[Math.min(idx + 1, srcLen - 1)] || 0;
+    const sample = Math.max(-1, Math.min(1, s0 + (s1 - s0) * frac));
+    pcm[i] = sample < 0 ? sample * 0x8000 : sample * 0x7fff;
+  }
+
+  const dataBytes = pcm.length * 2;
+  const buffer = new ArrayBuffer(44 + dataBytes);
+  const view = new DataView(buffer);
+  const writeStr = (offset, str) => {
+    for (let i = 0; i < str.length; i += 1) view.setUint8(offset + i, str.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataBytes, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 1, true);
+  view.setUint32(24, outRate, true);
+  view.setUint32(28, outRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataBytes, true);
+  new Int16Array(buffer, 44).set(pcm);
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+async function convertBlobToUniversalWav(rawBlob) {
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return rawBlob;
+  const ctx = new AudioCtx();
+  try {
+    const arrayBuf = await rawBlob.arrayBuffer();
+    const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
+    return encodeMonoWavFromAudioBuffer(decoded, 22050);
+  } catch {
+    return rawBlob;
+  } finally {
+    ctx.close().catch(() => {});
+  }
+}
+
+function renderIntroState() {
+  const km = i18n.lang === 'km';
+  const info = introState;
+  if (!info || !info.hasAudio) {
+    if (els.introBadge) els.introBadge.textContent = km ? 'មិនទាន់មានសំឡេង' : 'Not set';
+    els.introCurrentBox?.classList.add('hidden');
+    if (els.introPlayer) els.introPlayer.removeAttribute('src');
+    return;
+  }
+
+  if (els.introBadge) {
+    els.introBadge.textContent = info.enabled
+      ? km
+        ? '🔊 កំពុងបើក ✓'
+        : '🔊 Enabled ✓'
+      : km
+        ? '🔇 បានបិទ'
+        : '🔇 Paused';
+  }
+  els.introCurrentBox?.classList.remove('hidden');
+  const kb = Math.max(1, Math.round((Number(info.sizeBytes) || 0) / 1024));
+  if (els.introFilename) {
+    els.introFilename.textContent = `${info.fileName || 'intro.wav'} (${kb} KB)`;
+  }
+  if (els.introToggleBtn) {
+    els.introToggleBtn.textContent = info.enabled
+      ? km
+        ? '🔇 បិទបណ្ដោះអាសន្ន'
+        : '🔇 Pause'
+      : km
+        ? '🔊 បើកដំណើរការវិញ'
+        : '🔊 Enable';
+  }
+  const volPct = Math.round((Number(info.volume) || 0.85) * 100);
+  if (els.introVolume) els.introVolume.value = String(volPct);
+  if (els.introVolumeLabel) els.introVolumeLabel.textContent = `${volPct}%`;
+  if (els.introPlayer && info.audioUrl) {
+    const src = info.directUrl
+      ? `${info.directUrl}${info.directUrl.includes('?') ? '&' : '?'}v=${encodeURIComponent(info.updatedAt || '1')}`
+      : info.audioUrl;
+    if (els.introPlayer.src !== new URL(src, window.location.origin).href) {
+      els.introPlayer.src = src;
+    }
+    els.introPlayer.volume = Math.max(0.1, Math.min(1, volPct / 100));
+  }
+}
+
+async function refreshIntroConfig() {
+  try {
+    const data = await apiJson('/api/intro');
+    introState = data?.intro || null;
+    renderIntroState();
+  } catch {
+    // Ignore
+  }
+}
+
+function clearRecordedIntroDraft() {
+  introRecordedBlob = null;
+  if (introRecordedUrl) {
+    URL.revokeObjectURL(introRecordedUrl);
+    introRecordedUrl = null;
+  }
+  if (els.introRecordedPlayer) els.introRecordedPlayer.removeAttribute('src');
+  els.introRecordedWrap?.classList.add('hidden');
+  if (els.introRecordTimer) els.introRecordTimer.textContent = '';
+}
+
+async function uploadIntroBlob(blob, fileName) {
+  const km = i18n.lang === 'km';
+  if (!blob || blob.size < 64) {
+    showToast(km ? 'ឯកសារសំឡេងមិនត្រឹមត្រូវទេ' : 'Invalid audio file');
+    return;
+  }
+  if (blob.size > 4 * 1024 * 1024) {
+    showToast(km ? 'សំឡេងធំពេក (អតិបរមា 4 MB)' : 'Audio too large (max 4 MB)');
+    return;
+  }
+
+  const fd = new FormData();
+  fd.append('audio', blob, fileName);
+  fd.append('enabled', 'true');
+  const vol = (Number(els.introVolume?.value) || 85) / 100;
+  fd.append('volume', String(vol));
+
+  const headers = {};
+  if (state.passcode) headers['x-app-passcode'] = state.passcode;
+
+  if (els.introStatus) els.introStatus.textContent = km ? 'កំពុងរក្សាទុកសំឡេង...' : 'Uploading intro sound...';
+  const res = await fetch('/api/intro', { method: 'POST', headers, body: fd });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    if (els.introStatus) els.introStatus.textContent = data.error || 'Upload failed';
+    throw new Error(data.error || 'Upload failed');
+  }
+  introState = data.intro;
+  renderIntroState();
+  const okMsg = km
+    ? '✓ បានរក្សាទុកសំឡេងស្វាគមន៍រួចរាល់! ពេលគេបើកអេបនឹងលឺសំឡេងនេះ'
+    : '✓ Intro voice saved! Listeners will hear it on app open.';
+  if (els.introStatus) els.introStatus.textContent = okMsg;
+  showToast(okMsg);
+}
+
+function stopMicRecorder() {
+  if (introRecordTick) {
+    clearInterval(introRecordTick);
+    introRecordTick = null;
+  }
+  try {
+    if (introMediaRecorder && introMediaRecorder.state !== 'inactive') {
+      introMediaRecorder.stop();
+    }
+  } catch {}
+  try {
+    introMediaStream?.getTracks().forEach((tr) => tr.stop());
+  } catch {}
+  introMediaStream = null;
+  els.introRecordBtn?.classList.remove('hidden');
+  els.introStopBtn?.classList.add('hidden');
+}
+
+function bindIntroControls() {
+  els.introRecordBtn?.addEventListener('click', async () => {
+    const km = i18n.lang === 'km';
+    if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+      showToast(
+        km
+          ? 'Browser នេះមិនគាំទ្រថតសំឡេងផ្ទាល់ទេ — សូមជ្រើសឯកសារសំឡេងខាងក្រោមជំនួសវិញ'
+          : 'Mic recording unsupported here — please upload an audio file below'
+      );
+      return;
+    }
+
+    clearRecordedIntroDraft();
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      introMediaStream = stream;
+      introRecordedChunks = [];
+
+      const mimeCandidates = ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg'];
+      const chosenMime = mimeCandidates.find((m) => MediaRecorder.isTypeSupported?.(m)) || '';
+      const recorder = chosenMime ? new MediaRecorder(stream, { mimeType: chosenMime }) : new MediaRecorder(stream);
+      introMediaRecorder = recorder;
+
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) introRecordedChunks.push(ev.data);
+      };
+
+      recorder.onstop = async () => {
+        const rawType = recorder.mimeType || chosenMime || 'audio/webm';
+        const rawBlob = new Blob(introRecordedChunks, { type: rawType });
+        if (els.introRecordTimer) {
+          els.introRecordTimer.textContent = km ? 'កំពុងបំប្លែងសំឡេង...' : 'Preparing audio...';
+        }
+        const wavBlob = await convertBlobToUniversalWav(rawBlob);
+        introRecordedBlob = wavBlob;
+        introRecordedUrl = URL.createObjectURL(wavBlob);
+        if (els.introRecordedPlayer) {
+          els.introRecordedPlayer.src = introRecordedUrl;
+        }
+        els.introRecordedWrap?.classList.remove('hidden');
+        const kb = Math.max(1, Math.round(wavBlob.size / 1024));
+        if (els.introRecordTimer) {
+          els.introRecordTimer.textContent = km
+            ? `✓ ថតរួច (${kb} KB) — ចុចស្តាប់ ឬចុច «រក្សាទុក»`
+            : `✓ Recorded (${kb} KB) — preview or save`;
+        }
+      };
+
+      recorder.start();
+      introRecordStartedAt = Date.now();
+      els.introRecordBtn?.classList.add('hidden');
+      els.introStopBtn?.classList.remove('hidden');
+      if (els.introRecordTimer) {
+        els.introRecordTimer.textContent = km ? '🔴 កំពុងថត... 0:00' : '🔴 Recording... 0:00';
+      }
+      introRecordTick = setInterval(() => {
+        const sec = Math.floor((Date.now() - introRecordStartedAt) / 1000);
+        const mm = Math.floor(sec / 60);
+        const ss = String(sec % 60).padStart(2, '0');
+        if (els.introRecordTimer) {
+          els.introRecordTimer.textContent = km ? `🔴 កំពុងថត... ${mm}:${ss}` : `🔴 Recording... ${mm}:${ss}`;
+        }
+        if (sec >= 30) {
+          stopMicRecorder();
+        }
+      }, 250);
+    } catch (err) {
+      stopMicRecorder();
+      showToast(err?.message || (km ? 'មិនអាចបើកមីក្រូហ្វូនបានទេ' : 'Microphone access denied'));
+    }
+  });
+
+  els.introStopBtn?.addEventListener('click', stopMicRecorder);
+  els.introDiscardRecordedBtn?.addEventListener('click', clearRecordedIntroDraft);
+
+  els.introSaveRecordedBtn?.addEventListener('click', async () => {
+    if (!introRecordedBlob) return;
+    if (els.introSaveRecordedBtn) els.introSaveRecordedBtn.disabled = true;
+    try {
+      const ext = introRecordedBlob.type.includes('wav')
+        ? 'wav'
+        : introRecordedBlob.type.includes('mp4')
+          ? 'm4a'
+          : 'webm';
+      await uploadIntroBlob(introRecordedBlob, `my-intro-voice.${ext}`);
+      clearRecordedIntroDraft();
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      if (els.introSaveRecordedBtn) els.introSaveRecordedBtn.disabled = false;
+    }
+  });
+
+  els.introUploadForm?.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const file = els.introFileInput?.files?.[0];
+    if (!file) return;
+    if (els.introUploadBtn) els.introUploadBtn.disabled = true;
+    try {
+      await uploadIntroBlob(file, file.name);
+      if (els.introFileInput) els.introFileInput.value = '';
+    } catch (err) {
+      showToast(err.message);
+    } finally {
+      if (els.introUploadBtn) els.introUploadBtn.disabled = false;
+    }
+  });
+
+  els.introToggleBtn?.addEventListener('click', async () => {
+    if (!introState?.hasAudio) return;
+    try {
+      const data = await apiJson('/api/intro', {
+        method: 'PATCH',
+        body: JSON.stringify({ enabled: !introState.enabled }),
+      });
+      introState = data.intro;
+      renderIntroState();
+      showToast('✓');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  els.introVolume?.addEventListener('input', () => {
+    const pct = Number(els.introVolume.value) || 85;
+    if (els.introVolumeLabel) els.introVolumeLabel.textContent = `${pct}%`;
+    if (els.introPlayer) els.introPlayer.volume = Math.max(0.1, Math.min(1, pct / 100));
+  });
+
+  els.introVolume?.addEventListener('change', async () => {
+    if (!introState?.hasAudio) return;
+    const vol = (Number(els.introVolume.value) || 85) / 100;
+    try {
+      const data = await apiJson('/api/intro', {
+        method: 'PATCH',
+        body: JSON.stringify({ volume: vol }),
+      });
+      introState = data.intro;
+      renderIntroState();
+      showToast('✓');
+    } catch (err) {
+      showToast(err.message);
+    }
+  });
+
+  els.introDeleteBtn?.addEventListener('click', async () => {
+    const km = i18n.lang === 'km';
+    const msg = km ? 'តើអ្នកចង់លុបសំឡេងស្វាគមន៍នេះមែនទេ?' : 'Delete the app intro voice?';
+    if (!window.confirm(msg)) return;
+    try {
+      const data = await apiJson('/api/intro', { method: 'DELETE' });
+      introState = data.intro;
+      renderIntroState();
+      if (els.introStatus) els.introStatus.textContent = '';
+      showToast(km ? 'បានលុបសំឡេងស្វាគមន៍ ✓' : 'Intro voice removed ✓');
+    } catch (err) {
+      showToast(err.message);
+    }
   });
 }
 
@@ -1409,7 +1787,13 @@ async function init() {
   applyTheme(state.theme, { persist: false });
   bindEvents();
   applyLanguage();
-  await Promise.all([refreshAuthStatus(), refreshLibrary(), refreshHealth(), refreshAnalytics()]);
+  await Promise.all([
+    refreshAuthStatus(),
+    refreshLibrary(),
+    refreshHealth(),
+    refreshAnalytics(),
+    refreshIntroConfig(),
+  ]);
   setInterval(() => {
     if (state.activeTab === 'analytics' && document.visibilityState === 'visible') {
       refreshAnalytics();
