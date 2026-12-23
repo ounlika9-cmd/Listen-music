@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sorasound-shell-v59';
+const CACHE_NAME = 'sorasound-shell-v60';
 const APP_SHELL = [
   '/',
   '/index.html',

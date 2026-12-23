@@ -320,42 +320,137 @@ export function getTrackReleaseMeta(track) {
   return { releaseDate: '', releaseYear: 0 };
 }
 
+function hasExactReleaseDate(track) {
+  const explicitDate = String(track?.releaseDate || '').trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(explicitDate)) return true;
+  const album = String(track?.album || '').trim();
+  return /\b(?:19|20)\d{2}-\d{2}-\d{2}\b/.test(album);
+}
+
+export const NEW_RELEASE_WINDOW_DAYS = 30;
+export const RECENT_UPLOAD_WINDOW_DAYS = 7;
+const DAY_MS = 24 * 60 * 60 * 1000;
+
 /**
- * Sorts tracks newest release year first (e.g. 2026 -> 2025 -> 2024 -> ... -> unknown),
- * and newest release date / createdAt first within each year.
- * When `mixArtists` is true, interleaves artists WITHIN each year bucket so
- * newly released years always remain strictly at the top.
+ * Returns true if the track was recently released (within the last 30 days by releaseDate)
+ * OR freshly uploaded within the last 7 days without an older release year.
  */
-export function sortTracksByReleaseYear(tracks, { mixArtists = false } = {}) {
+export function isRecentlyReleasedTrack(track, nowMs = Date.now()) {
+  if (!track) return false;
+  const { releaseDate, releaseYear } = getTrackReleaseMeta(track);
+  const currentYear = new Date(nowMs).getUTCFullYear();
+
+  if (hasExactReleaseDate(track) && releaseDate) {
+    const relMs = Date.parse(`${releaseDate}T00:00:00Z`);
+    if (Number.isFinite(relMs)) {
+      const ageMs = nowMs - relMs;
+      if (ageMs >= -2 * DAY_MS && ageMs <= NEW_RELEASE_WINDOW_DAYS * DAY_MS) {
+        return true;
+      }
+    }
+  }
+
+  const createdRaw = String(track.createdAt || '').trim();
+  if (createdRaw) {
+    const createdMs = Date.parse(createdRaw);
+    if (Number.isFinite(createdMs)) {
+      const addedAgeMs = nowMs - createdMs;
+      const isCurrentOrUnknownYear = releaseYear === 0 || releaseYear >= currentYear;
+      if (
+        isCurrentOrUnknownYear &&
+        addedAgeMs >= -DAY_MS &&
+        addedAgeMs <= RECENT_UPLOAD_WINDOW_DAYS * DAY_MS
+      ) {
+        return true;
+      }
+    }
+  }
+
+  return false;
+}
+
+/**
+ * Interleaves artists while strictly preserving newest-first recency:
+ * track #1 is always the newest track, and each subsequent slot picks the
+ * newest remaining track from a different artist when available.
+ */
+export function interleaveByArtistPreservingRecency(tracks) {
+  if (!Array.isArray(tracks) || tracks.length <= 2) {
+    return Array.isArray(tracks) ? [...tracks] : [];
+  }
+
+  const remaining = tracks.filter(Boolean);
+  const result = [];
+  let lastArtist = null;
+
+  while (remaining.length > 0) {
+    let pickIdx = 0;
+    if (lastArtist !== null) {
+      const diffIdx = remaining.findIndex((tr) => normalizeArtistKey(tr.artist) !== lastArtist);
+      if (diffIdx !== -1) {
+        pickIdx = diffIdx;
+      }
+    }
+    const [picked] = remaining.splice(pickIdx, 1);
+    result.push(picked);
+    lastArtist = normalizeArtistKey(picked.artist);
+  }
+
+  return result;
+}
+
+function compareTrackRecency(a, b) {
+  if (a.releaseDate !== b.releaseDate) {
+    return b.releaseDate.localeCompare(a.releaseDate);
+  }
+  const ca = String(a.track?.createdAt || '');
+  const cb = String(b.track?.createdAt || '');
+  return cb.localeCompare(ca);
+}
+
+/**
+ * Sorts newly released tracks strictly at the very top (newest date / added first),
+ * followed by remaining tracks grouped newest release year first (2026 -> 2025 -> ...).
+ * When `mixArtists` is true, interleaves artists while preserving recency inside each year
+ * so newer songs are never buried behind prolific artists.
+ */
+export function sortTracksByReleaseYear(
+  tracks,
+  { mixArtists = false, prioritizeNewReleases = true, nowMs = Date.now() } = {}
+) {
   if (!Array.isArray(tracks) || tracks.length <= 1) {
     return Array.isArray(tracks) ? [...tracks] : [];
   }
 
+  const justReleased = [];
   const byYear = new Map();
+
   for (const track of tracks) {
-    const { releaseYear, releaseDate } = getTrackReleaseMeta(track);
-    if (!byYear.has(releaseYear)) {
-      byYear.set(releaseYear, []);
+    const meta = getTrackReleaseMeta(track);
+    if (prioritizeNewReleases && isRecentlyReleasedTrack(track, nowMs)) {
+      justReleased.push({ track, releaseDate: meta.releaseDate });
+      continue;
     }
-    byYear.get(releaseYear).push({ track, releaseDate });
+    if (!byYear.has(meta.releaseYear)) {
+      byYear.set(meta.releaseYear, []);
+    }
+    byYear.get(meta.releaseYear).push({ track, releaseDate: meta.releaseDate });
+  }
+
+  const output = [];
+
+  if (justReleased.length > 0) {
+    justReleased.sort(compareTrackRecency);
+    output.push(...justReleased.map((item) => item.track));
   }
 
   const sortedYears = [...byYear.keys()].sort((a, b) => b - a);
-  const output = [];
-
   for (const year of sortedYears) {
     const bucket = byYear.get(year);
-    bucket.sort((a, b) => {
-      if (a.releaseDate !== b.releaseDate) {
-        return b.releaseDate.localeCompare(a.releaseDate);
-      }
-      const ca = String(a.track?.createdAt || '');
-      const cb = String(b.track?.createdAt || '');
-      return cb.localeCompare(ca);
-    });
+    bucket.sort(compareTrackRecency);
     const yearTracks = bucket.map((item) => item.track);
     if (mixArtists && yearTracks.length > 2) {
-      output.push(...interleaveByArtist(yearTracks));
+      output.push(...interleaveByArtistPreservingRecency(yearTracks));
     } else {
       output.push(...yearTracks);
     }

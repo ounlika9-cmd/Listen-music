@@ -1259,10 +1259,25 @@ input {
   color: var(--accent-bright);
 }
 
+.year-section-header--new {
+  background: linear-gradient(135deg, rgba(var(--emerald-rgb), 0.22), rgba(var(--accent-rgb), 0.18));
+  border-color: rgba(var(--emerald-rgb), 0.55);
+  color: var(--emerald-soft);
+  box-shadow: 0 4px 16px rgba(var(--emerald-rgb), 0.12);
+}
+
+:root[data-theme='daylight'] .year-section-header--new,
+:root[data-theme='christmas'] .year-section-header--new {
+  background: linear-gradient(135deg, rgba(16, 185, 129, 0.16), rgba(245, 158, 11, 0.14));
+  border-color: rgba(16, 185, 129, 0.48);
+  color: #047857;
+}
+
 .year-section-count {
   font-size: 0.74rem;
   font-weight: 600;
-  opacity: 0.82;
+  opacity: 0.86;
+  white-space: nowrap;
 }
 
 .badge-year {
@@ -1275,12 +1290,47 @@ input {
   background: var(--surface-tint-2, rgba(255, 255, 255, 0.08));
   border: 1px solid var(--border);
   color: var(--text-muted);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .badge-year--latest {
   background: rgba(var(--accent-rgb), 0.18);
   border-color: rgba(var(--accent-rgb), 0.45);
   color: var(--accent-bright);
+}
+
+.badge-new {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 0.66rem;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
+  background: linear-gradient(135deg, rgba(var(--emerald-rgb), 0.28), rgba(var(--accent-rgb), 0.24));
+  border: 1px solid rgba(var(--emerald-rgb), 0.62);
+  color: var(--emerald-soft);
+}
+
+:root[data-theme='daylight'] .badge-new,
+:root[data-theme='christmas'] .badge-new {
+  background: linear-gradient(135deg, #059669, #10b981);
+  border-color: #047857;
+  color: #ffffff;
+}
+
+.new-releases-chip {
+  border-color: rgba(var(--emerald-rgb), 0.45);
+}
+
+.new-releases-chip.active {
+  background: linear-gradient(135deg, #059669, #10b981);
+  border-color: transparent;
+  color: #ffffff;
 }
 
 .track-item {
@@ -1382,8 +1432,16 @@ input {
   min-width: 0;
 }
 
+.track-title-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+
 .track-title {
   display: block;
+  min-width: 0;
   font-size: 0.94rem;
   font-weight: 600;
   white-space: nowrap;
@@ -1394,13 +1452,21 @@ input {
 .track-sub {
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
   font-size: 0.78rem;
   color: var(--text-muted);
   margin-top: 2px;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.track-sub > span:last-child {
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .track-artist {
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1416,6 +1482,7 @@ input {
   color: var(--emerald-soft);
   font-size: 0.68rem;
   font-weight: 600;
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -3464,6 +3531,8 @@ button.lyric-line:hover {
 .badge-plays {
   color: var(--accent-soft);
   font-weight: 600;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .popular-chart-banner {

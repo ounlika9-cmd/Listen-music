@@ -1610,3 +1610,34 @@ test('Web Push notifications auto-generate VAPID keys, subscribe devices, notify
   });
   assert.equal(unsubRes.status, 200);
 });
+
+test('Newly released tracks stay strictly at the very top even when mixArtists is enabled', async () => {
+  const { isRecentlyReleasedTrack, sortTracksByReleaseYear } = await import(
+    '../public/js/queueHelpers.js'
+  );
+  const nowMs = Date.parse('2026-12-23T09:00:00Z');
+
+  const tracks = [
+    { id: 'old1', title: 'Old 2026 A1', artist: 'Artist A', releaseDate: '2026-04-10', createdAt: '2026-12-13T10:00:00Z' },
+    { id: 'old2', title: 'Old 2026 A2', artist: 'Artist A', releaseDate: '2026-05-12', createdAt: '2026-12-13T10:00:00Z' },
+    { id: 'old3', title: 'Old 2026 A3', artist: 'Artist A', releaseDate: '2026-06-15', createdAt: '2026-12-13T10:00:00Z' },
+    { id: 'old4', title: 'Old 2026 B1', artist: 'Artist B', releaseDate: '2026-07-01', createdAt: '2026-12-13T10:00:00Z' },
+    { id: 'classic', title: 'Classic 2017', artist: 'Artist C', releaseDate: '2017-03-13', createdAt: '2026-12-22T10:00:00Z' },
+    { id: 'recent2', title: 'Dec 02 Track', artist: 'Artist D', releaseDate: '2026-12-02', createdAt: '2026-12-14T10:00:00Z' },
+    { id: 'brandnew', title: 'ក្បែរ', artist: 'ស៊ូ ស៊ីរីកា', releaseDate: '2026-12-22', createdAt: '2026-12-23T08:43:00Z' },
+    { id: 'freshmp3', title: 'Fresh Upload', artist: 'Artist E', releaseDate: '', createdAt: '2026-12-23T08:00:00Z' },
+  ];
+
+  assert.equal(isRecentlyReleasedTrack(tracks.find((t) => t.id === 'brandnew'), nowMs), true);
+  assert.equal(isRecentlyReleasedTrack(tracks.find((t) => t.id === 'recent2'), nowMs), true);
+  assert.equal(isRecentlyReleasedTrack(tracks.find((t) => t.id === 'freshmp3'), nowMs), true);
+  assert.equal(isRecentlyReleasedTrack(tracks.find((t) => t.id === 'old1'), nowMs), false);
+  assert.equal(isRecentlyReleasedTrack(tracks.find((t) => t.id === 'classic'), nowMs), false);
+
+  const sorted = sortTracksByReleaseYear(tracks, { mixArtists: true, nowMs });
+  assert.equal(sorted[0].id, 'brandnew', 'Brand-new release must be #1 at the very top');
+  assert.equal(sorted[1].id, 'recent2', 'Second newest dated release must be #2');
+  assert.equal(sorted[2].id, 'freshmp3', 'Fresh MP3 upload without old date stays in top new group');
+  assert.equal(sorted[3].id, 'old4', 'Within older 2026 tracks, newest date (2026-07-01) still leads');
+  assert.equal(sorted[sorted.length - 1].id, 'classic', '2017 classic remains in 2017 section');
+});

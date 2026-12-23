@@ -13,6 +13,7 @@ import { BackgroundAudioEngine } from './player.js';
 import {
   getTrackReleaseMeta,
   interleaveByArtist,
+  isRecentlyReleasedTrack,
   normalizeFilterOrder,
   parseLyrics,
   propagateRepeatedLyricEdits,
@@ -34,6 +35,7 @@ const player = new BackgroundAudioEngine();
 const FILTER_ORDER_STORAGE_KEY = 'sorasound_filter_order';
 const DEFAULT_FILTER_ORDER = [
   'all',
+  'new',
   'popular',
   'artists-modern',
   'artists-classic',
@@ -981,6 +983,24 @@ function getFilteredTracks() {
     return ranked;
   }
 
+  if (state.activeFilter === 'new') {
+    if (q) {
+      list = list.filter(
+        (tr) =>
+          (tr.title || '').toLowerCase().includes(q) ||
+          (tr.artist || '').toLowerCase().includes(q)
+      );
+    }
+    const nowMs = Date.now();
+    const recent = list.filter((tr) => isRecentlyReleasedTrack(tr, nowMs));
+    const source = recent.length > 0 ? recent : list;
+    const sortedNew = sortTracksByReleaseYear(source, { mixArtists: false, nowMs });
+    const finalNew = recent.length > 0 ? sortedNew : sortedNew.slice(0, 40);
+    state.filteredCacheKey = cacheKey;
+    state.filteredCacheTracks = finalNew;
+    return finalNew;
+  }
+
   if (state.activeFilter === 'favorites') {
     list = list.filter((tr) => tr.favorite);
   } else if (state.activeFilter === 'offline') {
@@ -1172,6 +1192,7 @@ function isArtistDirectoryFilter(filter = state.activeFilter) {
 function isArtistPlaylistSelected() {
   return (
     state.activeFilter !== 'all' &&
+    state.activeFilter !== 'new' &&
     state.activeFilter !== 'popular' &&
     state.activeFilter !== 'favorites' &&
     state.activeFilter !== 'offline' &&
@@ -1370,8 +1391,19 @@ function renderFilters() {
     state.activeFilter === 'artists-classic' ||
     (selectedPl && getArtistEra(selectedPl) === 'classic');
 
+  const nowMs = Date.now();
+  const newReleaseCount = state.tracks.filter((tr) => isRecentlyReleasedTrack(tr, nowMs)).length;
+
   const itemMap = new Map([
     ['all', { id: 'all', label: `${t('filterAll')} (${state.tracks.length})`, extraClass: '' }],
+    [
+      'new',
+      {
+        id: 'new',
+        label: newReleaseCount > 0 ? `${t('filterNewReleases')} (${newReleaseCount})` : t('filterNewReleases'),
+        extraClass: 'new-releases-chip',
+      },
+    ],
     ['popular', { id: 'popular', label: t('filterPopular'), extraClass: 'popular-chip' }],
     [
       'artists-modern',
@@ -1819,6 +1851,7 @@ function buildTrackRowNode(track, idx, allTracks, meta) {
   const isOffline = state.offlineIds.has(track.id);
   const plays = Number(track.playCount) || 0;
   const { releaseYear } = getTrackReleaseMeta(track);
+  const isNewRelease = isRecentlyReleasedTrack(track, meta.nowMs);
 
   const coverImg = el('img', {
     src: getTrackCoverUrl(track),
@@ -1864,10 +1897,20 @@ function buildTrackRowNode(track, idx, allTracks, meta) {
     const rankCls = rank <= 3 ? `track-rank-badge rank-top-${rank}` : 'track-rank-badge';
     playAreaChildren.push(el('span', { className: rankCls, textContent: `#${rank}` }));
   }
+  const titleChildren = [el('span', { className: 'track-title', textContent: track.title })];
+  if (isNewRelease) {
+    titleChildren.push(
+      el('span', {
+        className: 'badge-new',
+        textContent: `✨ ${t('newBadgeLabel')}`,
+      })
+    );
+  }
+
   playAreaChildren.push(
     coverWrap,
     el('div', { className: 'track-info' }, [
-      el('span', { className: 'track-title', textContent: track.title }),
+      el('div', { className: 'track-title-row' }, titleChildren),
       el('div', { className: 'track-sub' }, subChildren),
     ]),
     el('span', { className: 'track-duration', textContent: formatDuration(track.duration) })
@@ -1924,20 +1967,35 @@ function appendNextTrackBatch() {
   for (let idx = start; idx < end; idx += 1) {
     const track = tracks[idx];
     const { releaseYear } = getTrackReleaseMeta(track);
-    if (meta.showYearSections && releaseYear !== meta.lastRenderedYear) {
-      meta.lastRenderedYear = releaseYear;
-      const countInYear = meta.yearCounts.get(releaseYear) || 0;
-      const isLatest = releaseYear > 0 && releaseYear === meta.newestYear;
-      const labelText =
-        releaseYear > 0
-          ? `${isLatest ? '✨' : '📅'} ${t('yearSectionPrefix')} ${releaseYear}${isLatest ? ` · ${t('yearNewestTag')}` : ''}`
-          : `🎵 ${t('yearUnknownLabel')}`;
-      frag.appendChild(
-        el('div', { className: `year-section-header ${isLatest ? 'year-section-header--latest' : ''}`.trim() }, [
-          el('span', { className: 'year-section-title', textContent: labelText }),
-          el('span', { className: 'year-section-count', textContent: `${countInYear} ${t('tracksCount')}` }),
-        ])
-      );
+    const isNew = isRecentlyReleasedTrack(track, meta.nowMs);
+    const sectionKey = isNew ? 'new' : String(releaseYear);
+    if (meta.showYearSections && sectionKey !== meta.lastRenderedSection) {
+      meta.lastRenderedSection = sectionKey;
+      if (isNew) {
+        frag.appendChild(
+          el('div', { className: 'year-section-header year-section-header--new' }, [
+            el('span', { className: 'year-section-title', textContent: t('newSectionTitle') }),
+            el('span', {
+              className: 'year-section-count',
+              textContent: `${meta.newReleaseCount} ${t('tracksCount')}`,
+            }),
+          ])
+        );
+      } else {
+        const countInYear = meta.yearCounts.get(releaseYear) || 0;
+        const isLatest = releaseYear > 0 && releaseYear === meta.newestYear;
+        const showNewestSuffix = isLatest && meta.newReleaseCount === 0;
+        const labelText =
+          releaseYear > 0
+            ? `${isLatest ? '✨' : '📅'} ${t('yearSectionPrefix')} ${releaseYear}${showNewestSuffix ? ` · ${t('yearNewestTag')}` : ''}`
+            : `🎵 ${t('yearUnknownLabel')}`;
+        frag.appendChild(
+          el('div', { className: `year-section-header ${isLatest ? 'year-section-header--latest' : ''}`.trim() }, [
+            el('span', { className: 'year-section-title', textContent: labelText }),
+            el('span', { className: 'year-section-count', textContent: `${countInYear} ${t('tracksCount')}` }),
+          ])
+        );
+      }
     }
     frag.appendChild(buildTrackRowNode(track, idx, tracks, meta));
   }
@@ -2095,22 +2153,30 @@ function renderTracks() {
     return;
   }
 
+  const nowMs = Date.now();
   const yearCounts = new Map();
   let newestYear = 0;
+  let newReleaseCount = 0;
   for (const tr of tracks) {
     const yr = getTrackReleaseMeta(tr).releaseYear;
     if (yr > newestYear) newestYear = yr;
-    yearCounts.set(yr, (yearCounts.get(yr) || 0) + 1);
+    if (isRecentlyReleasedTrack(tr, nowMs)) {
+      newReleaseCount += 1;
+    } else {
+      yearCounts.set(yr, (yearCounts.get(yr) || 0) + 1);
+    }
   }
 
   state.renderedTrackItems = tracks;
   state.renderedTrackCount = 0;
   state.renderedYearMeta = {
-    showYearSections: !isPopularView && newestYear > 0,
+    showYearSections: !isPopularView && (newestYear > 0 || newReleaseCount > 0),
     newestYear,
+    newReleaseCount,
     yearCounts,
-    lastRenderedYear: null,
+    lastRenderedSection: null,
     isPopularView,
+    nowMs,
   };
 
   appendNextTrackBatch();
